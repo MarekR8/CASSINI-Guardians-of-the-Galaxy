@@ -28,7 +28,8 @@
     "lastWithdrawal": {
       "routeVersion": 2,
       "reasonCode": "ShelterClosed",
-      "reservationId": "move-a-case-31"
+      "reservationId": "move-a-case-31",
+      "commandId": "withdraw-a"
     }
   }
 }

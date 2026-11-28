@@ -67,13 +67,16 @@ The `state` field takes these values:
 | State | Meaning |
 | --- | --- |
 | `PendingPublication` | The hold is reserved, but Routing has no instruction for exactly this reservation. This is the state after booking, after a failed publication and after a transfer until it is published. |
-| `Current` | Routing's current route was published for this reservation. |
+| `Current` | Routing's current route was published for this reservation. For an assignment with a `groupPlanRef`, the plan still supports it. |
+| `ReviewRequired` | The route is still published for this reservation, but its group plan was flagged, replaced or removed. `reason` is the plan check's code, for example `GroupPlanReviewRequired` or `GroupPlanChanged`. Do not show it as current guidance. A plan that needs review only because a member's case changed (`CaseVersionChanged`, for example after a position report) does not cause this state, because people on a published route are expected to move. |
 | `WithdrawalPending` | Guidance is still current, but the assignment no longer holds that reservation, for example after a closure. |
 | `Withdrawn` | No guidance is current. The last withdrawal carries its reason. |
 | `NoInstruction` | Nothing was ever published, for example while the assignment is `Pending`. |
-| `PublicationUnknown` | Routing did not answer. This state is never shown as an issued route. |
+| `PublicationUnknown` | Routing did not answer, or Grouping could not confirm the plan of a published route (`reason` is `GroupingUnavailable`, and `instruction` still holds the published route). This state is never shown as an issued route. |
 
 Before publishing, the reconcile command repeats the `destination-route` proposal with the hold's route inputs. The hold must still cover the expected arrival. Routing then rechecks the proposal's evidence ID before it commits.
+
+The query never withdraws a route. For `ReviewRequired`, the reconcile command withdraws it with the same reason and keeps the hold, so the state becomes `PendingPublication`. A new publication needs an approved plan. A retry of that withdrawal returns the same state and does not publish. The event-driven board shows publication facts only and does not check the plan.
 
 The `commandId` is passed to Routing unchanged. A retry after an unknown outcome therefore finds the instruction already committed, or Routing's receipt, and never adds a route version. An old command cannot restore earlier guidance: it fails with `409 AssignmentVersionConflict` once the assignment has moved on.
 

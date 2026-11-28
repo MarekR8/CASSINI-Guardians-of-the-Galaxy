@@ -18,6 +18,7 @@ const assignmentLabels = {
 const instructionLabels = {
   PendingPublication: 'czeka na publikację', WithdrawalPending: 'do wycofania', Withdrawn: 'wycofana',
   NoInstruction: 'brak instrukcji', PublicationUnknown: 'stan publikacji nieznany',
+  ReviewRequired: 'wymaga przeglądu',
 };
 const planLabels ={ Approved: 'zatwierdzony', ReviewRequired: 'wymaga przeglądu', Superseded: 'zastąpiony' };
 const siteReasons = {
@@ -272,7 +273,7 @@ export function initSheltering() {
     result.dataset.instruction = value?.state ?? 'Unread';
     // The coordinator publishes the current hold or withdraws guidance the assignment no longer supports.
     // Routing decides; a stale view offers no action.
-    if (!stale && (value?.state === 'PendingPublication' || value?.state === 'WithdrawalPending'))
+    if (!stale && ['PendingPublication', 'WithdrawalPending', 'ReviewRequired'].includes(value?.state))
       result.append(action(value.state === 'PendingPublication' ? 'Opublikuj trasę' : 'Wycofaj trasę',
         () => reconcile(assignment, value.state)));
     return result;

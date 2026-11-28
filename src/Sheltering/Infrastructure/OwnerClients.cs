@@ -22,7 +22,8 @@ internal sealed record InstructionRoute(
     int RouteVersion, string EvidenceId, InstructionAssignment Assignment, long SituationRevision, ArrivalWindow ArrivalWindow,
     DateTimeOffset ValidUntil);
 internal sealed record InstructionAssignment(int AssignmentVersion, string ReservationId, string ShelterId);
-internal sealed record InstructionWithdrawal(int RouteVersion, string ReasonCode, string? ReservationId);
+internal sealed record InstructionWithdrawal(
+    int RouteVersion, string ReasonCode, string? ReservationId, string? CommandId = null);
 
 /// <summary>
 /// Repeats Routing's read-only destination check (SH-W3) and calls Routing's instruction commands for the publication
@@ -143,8 +144,16 @@ internal sealed class RoutingClient(HttpClient client)
 internal sealed record PlanCase(string CaseId);
 internal sealed record PlanLink(string Kind, string CaseId, string RelatedCaseId);
 internal sealed record PlanProposal(string? LegId, PlanCase[]? Cases, PlanLink[]? RequiredCare);
-internal sealed record ApprovedPlan(int PlanRevision, string Status, PlanProposal? Proposal)
+internal sealed record ApprovedPlan(int PlanRevision, string Status, PlanProposal? Proposal,
+    string? ReviewReason = null, bool RouteEvidenceInvalidated = false)
 {
+    /// <summary>
+    /// Grouping reports this when a member's case has a newer version, for example after a position report. It blocks
+    /// a new publication, but people already following a published route are expected to move.
+    /// </summary>
+    internal bool OnlyCaseProgress => Status == "ReviewRequired" && ReviewReason == "CaseVersionChanged" &&
+        !RouteEvidenceInvalidated;
+
     internal bool Includes(string caseId) => Proposal?.Cases?.Any(person => person.CaseId == caseId) == true;
 }
 

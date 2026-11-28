@@ -310,8 +310,18 @@ def wrong_service_credential(base, tokens, version):
         "PublicationUnknown", "RoutingAccessDenied", None), unknown
 
 
-def group_plan_review(client):
-    """A plan that goes under review after the booking blocks publication; the hold itself stays."""
+def party_instruction(client, case_id):
+    return client.query("sheltering/queries/shelter-instruction", {"incidentId": INCIDENT, "caseId": case_id, "legId": LEG})
+
+
+def party_publish(client, held, case_id, command_id, expected=200, code=None):
+    return client.command("reconcile-shelter-instruction", {
+        "commandId": command_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
+        "expectedAssignmentVersion": held[case_id]["version"]}, expected, code)
+
+
+def group_plan_published(client):
+    """Books a required-care pair and publishes one route. Ordinary movement does not put that route in doubt."""
     plan = setup_group(client)
     party = ["case-15", "case-16"]
     for case_id in party:
@@ -324,13 +334,28 @@ def group_plan_review(client):
     _, booked = reserve(client, "book-party", option["shelterId"], option["shelterVersion"],
                         [target(client.assignment(case_id), option["route"]) for case_id in party], plan)
     held = {item["caseId"]: item for item in booked["assignments"]}
+    assert party_publish(client, held, "case-15", "publish-approved")["state"] == "Current"
+    case = client.call("management/queries/cases/case-15")
+    client.call("management/commands/progress", {
+        "commandId": "case-15-position", "caseId": "case-15", "expectedVersion": case["version"], "step": "position",
+        "node": "pickup", "observedAt": AT})
+    path = f"management/queries/approved-travel-plans/{plan['groupId']}?incidentId={INCIDENT}"
+    moved = client.call(path)
+    assert (moved["status"], moved["reviewReason"]) == ("ReviewRequired", "CaseVersionChanged"), moved
+    assert party_instruction(client, "case-15")["state"] == "Current"
+    return plan, held
 
-    def publish(case_id, command_id, expected=200, code=None):
-        return client.command("reconcile-shelter-instruction", {
-            "commandId": command_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
-            "expectedAssignmentVersion": held[case_id]["version"]}, expected, code)
 
-    assert publish("case-15", "publish-approved")["state"] == "Current"
+def group_plan_unavailable(client, held):
+    """Grouping refuses Sheltering, so the plan cannot be checked and the route is not shown as current."""
+    events = route_outbox(client)
+    for view in (party_instruction(client, "case-15"), party_publish(client, held, "case-15", "publish-approved")):
+        assert (view["state"], view["reason"]) == ("PublicationUnknown", "GroupingUnavailable"), view
+    assert route_outbox(client) == events
+
+
+def group_plan_review(client, plan, held):
+    """A plan under review blocks publication and marks the published route. The coordinator withdraws that route."""
     events = route_outbox(client)
     flagged = client.call("management/commands/flag-travel-plan-for-review", {
         "commandId": "flag-plan", "incidentId": INCIDENT, "groupId": plan["groupId"],
@@ -338,8 +363,21 @@ def group_plan_review(client):
     assert flagged["status"] == "ReviewRequired", flagged
     group = client.call(f"management/queries/evacuation-groups/{plan['groupId']}?incidentId={INCIDENT}")
     assert group["groupRevision"] == 3, "the review alone does not change the group revision that Routing checks"
-    publish("case-16", "publish-under-review", 422, "GroupPlanReviewRequired")
-    assert route_outbox(client) == events and client.assignment("case-16") == held["case-16"]
+    party_publish(client, held, "case-16", "publish-under-review", 422, "GroupPlanReviewRequired")
+    assert client.assignment("case-16") == held["case-16"]
+    for _ in range(2):
+        review = party_instruction(client, "case-15")
+        assert (review["state"], review["reason"]) == ("ReviewRequired", "GroupPlanReviewRequired"), review
+        assert review["instruction"]["current"]["routeVersion"] == 1, review
+    assert route_outbox(client) == events, "reading the state changes nothing"
+
+    withdrawn = party_publish(client, held, "case-15", "withdraw-under-review")
+    assert (withdrawn["state"], withdrawn["instruction"]["current"]) == ("PendingPublication", None), withdrawn
+    assert withdrawn["instruction"]["lastWithdrawal"]["reasonCode"] == "GroupPlanReviewRequired", withdrawn
+    assert party_publish(client, held, "case-15", "withdraw-under-review") == withdrawn, "a retry returns the same result"
+    assert [entry["event"]["type"] for entry in route_outbox(client)[len(events):]] == ["RouteWithdrawn.v1"]
+    assert client.assignment("case-15") == held["case-15"], "withdrawing the route keeps the hold"
+    party_publish(client, held, "case-15", "publish-again", 422, "GroupPlanReviewRequired")
 
 
 def main():
@@ -388,13 +426,26 @@ def main():
             del os.environ["Sheltering__ReadToken"]
     with TemporaryDirectory(prefix="sheltering-plan-review-", dir=ARTIFACTS) as directory:
         with start_services(args.port, Path(directory), sheltering=True) as base:
-            group_plan_review(Client(base, token=SERVICE_TOKEN))
+            plan, held = group_plan_published(Client(base, token=SERVICE_TOKEN))
+        # Grouping requires an account here and Sheltering has no Grouping:ReadToken.
+        operators = Path(directory) / "grouping-operators.json"
+        operators.write_text(json.dumps({"operators": [{
+            "operatorId": "synthetic-reader", "role": "reader", "incidentId": INCIDENT,
+            "tokenSha256": hashlib.sha256(secrets.token_bytes(24)).hexdigest()}]}), encoding="utf-8")
+        os.environ["Grouping__OperatorsFile"] = str(operators.resolve())
+        try:
+            with start_services(args.port, Path(directory), sheltering=True) as base:
+                group_plan_unavailable(Client(base, token=SERVICE_TOKEN), held)
+        finally:
+            del os.environ["Grouping__OperatorsFile"]
+        with start_services(args.port, Path(directory), sheltering=True) as base:
+            group_plan_review(Client(base, token=SERVICE_TOKEN), plan, held)
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
           "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
           "incident's coordinator changed assignments and instructions, Routing accepted only Sheltering's "
           "service credential, each account read only its own scope and a plan "
-          "under review blocked publication.")
+          "under review blocked publication and put the published route up for withdrawal.")
 
 
 if __name__ == "__main__":

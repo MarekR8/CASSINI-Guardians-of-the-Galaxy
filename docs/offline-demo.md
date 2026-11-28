@@ -133,7 +133,7 @@ Każda kolumna tabeli pochodzi od innego właściciela:
 | Wyjście ze strefy | Management | |
 | Check-in w punkcie | brak | Żadna usługa nie prowadzi go jeszcze. Panel pisze „brak właściciela danych”. |
 | Rezerwacja | Sheltering | |
-| Opublikowana trasa | Routing (odczyt `sheltering/queries/shelter-instruction`) | Tylko stan `Current` daje „opublikowana · trasa N”. Pozostałe stany: „czeka na publikację”, „do wycofania”, „wycofana · powód (trasa N)”, „brak instrukcji”, „stan publikacji nieznany” (Routing niedostępny), „brak odczytu instrukcji”. Przyciski **Opublikuj trasę** i **Wycofaj trasę** wysyłają `reconcile-shelter-instruction`; decyzję podejmuje Routing. |
+| Opublikowana trasa | Routing (odczyt `sheltering/queries/shelter-instruction`) | Tylko stan `Current` daje „opublikowana · trasa N”. Pozostałe stany: „czeka na publikację”, „do wycofania”, „wymaga przeglądu · powód” (trasa jest opublikowana, ale plan grupy przestał ją potwierdzać), „wycofana · powód (trasa N)”, „brak instrukcji”, „stan publikacji nieznany” (Routing niedostępny albo nie można sprawdzić planu w Grouping), „brak odczytu instrukcji”. Przyciski **Opublikuj trasę** i **Wycofaj trasę** wysyłają `reconcile-shelter-instruction`; decyzję podejmuje Routing. |
 | Przyjęcie | Sheltering | |
 
 Wycofany przydział zawsze ma etykietę „wycofana”. Gdy odczyt się nie powiedzie albo Situation ma nowszą rewizję niż ta, przy której sprawdzono schronienia, panel podaje czas i rewizję ostatniego spójnego odczytu. Rezerwacje i opublikowane trasy oznacza wtedy jako „ostatnio … (niepotwierdzone)” i ukrywa przyciski akcji.
