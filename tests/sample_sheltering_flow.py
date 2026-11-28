@@ -9,6 +9,90 @@ from sheltering_reservations_integration import Client, INCIDENT, LEG, reserve, 
 from offline_demo import LOCAL_HTTP
 
 
+def care_pair(client, group, evidence):
+    """The required-care pair: approved plan, Dispatch transport, one shared booking, publication, then pickup."""
+    party = group["caseIds"]
+    approved = client.call("management/commands/approve-travel-plan", {
+        "commandId": "flow-approve-pair", "incidentId": INCIDENT, "groupId": group["groupId"],
+        "expectedGroupRevision": 1, "expectedPlanRevision": 0, "legId": LEG, "evidenceId": "care-pair-north"})
+    assert (approved["status"], approved["planRevision"]) == ("Approved", 1), approved
+    plan = {"incidentId": INCIDENT, "groupId": group["groupId"], "planRevision": 1}
+    for case_id in party:
+        client.command("open-shelter-assignment", {
+            "commandId": "flow-open-" + case_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
+            "needs": {"places": 1, "accessiblePlaces": 1}, "groupPlanRef": plan})
+    client.configure("shelter-b", "flow-b-for-pair", status="open", evidence=evidence,
+                     resources={"places": 4, "accessiblePlaces": 2, "intakePerHour": None})
+
+    def dispatch(name, command_id, **body):
+        return client.call("dispatch/commands/" + name, {"commandId": command_id, **body})
+
+    def requests():
+        return {item["caseId"]: item for item in client.call("dispatch/queries/assignments")["requests"]
+                if item["caseId"] in party}
+
+    request = requests()["case-15"]
+    unit = dispatch("assign", "flow-assign-pair", requestId=request["requestId"], unitId="unit-3",
+                    expectedVersion=request["version"])
+    assert unit["route"]["exit"] == "exit-north", unit
+    unit = dispatch("progress", "flow-ack-pair", assignmentId=unit["assignmentId"], step="acknowledge",
+                    expectedVersion=unit["version"])
+    query = {"incidentId": INCIDENT, "legId": LEG, "caseIds": ",".join(party), "mode": "driving",
+             "at": "2026-11-27T19:30:00Z", "clearBy": "2026-11-27T19:58:00Z", "groupId": group["groupId"],
+             "groupRevision": 1, "transportId": unit["assignmentId"]}
+
+    def candidates():
+        return client.query("sheltering/queries/shelter-candidates", query)
+
+    # An accepted task is not a confirmed vehicle for the whole party.
+    unconfirmed = candidates()
+    assert not unconfirmed["candidates"], unconfirmed
+    assert {item["shelterId"]: item["reason"] for item in unconfirmed["rejected"]} == {
+        "shelter-a": "TransportWindowUnavailable", "shelter-b": "TransportWindowUnavailable"}, unconfirmed
+
+    def confirm(command_id, assignment):
+        return dispatch("confirm-transport", command_id, assignmentId=assignment["assignmentId"],
+                        expectedVersion=assignment["version"], incidentId=INCIDENT, caseIds=party, seats=2,
+                        stepFree=True, observedAt="2026-11-27T19:30:00Z", departsFrom="2026-11-27T19:41:00Z",
+                        departsBefore="2026-11-27T19:45:00Z", arrivesBefore="2026-11-27T19:52:00Z",
+                        evidenceRef="synthetic-transport-operator")
+
+    unit = confirm("flow-confirm-pair", unit)
+    assert {item["state"] for item in requests().values()} == {"Assigned"}, "one vehicle holds both requests"
+    option = candidates()["candidates"][0]
+    assert option["shelterId"] == "shelter-b", option
+    targets = [target(client.assignment(case_id), option["route"]) for case_id in party]
+    reserve(client, "flow-split-pair", "shelter-b", option["shelterVersion"], targets[:1], plan, 422, "RequiredCareSplit")
+    _, booked = reserve(client, "flow-book-pair", "shelter-b", option["shelterVersion"], targets, plan)
+    held = {item["caseId"]: item for item in booked["assignments"]}
+    assert {item["reservation"]["shelterId"] for item in held.values()} == {"shelter-b"}, held
+
+    def publish(case_id, command_id, expected=200, code=None):
+        return client.command("reconcile-shelter-instruction", {
+            "commandId": command_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
+            "expectedAssignmentVersion": held[case_id]["version"]}, expected, code)
+
+    assert publish("case-15", "flow-publish-15")["state"] == "Current"
+    # A replan removes the confirmed window, so the other person's route waits for a new confirmation.
+    unit = dispatch("replan", "flow-replan-pair", assignmentId=unit["assignmentId"], expectedVersion=unit["version"],
+                    confirmedStartNode="exit-east")
+    assert unit["transport"] is None and requests()["case-16"]["state"] == "Open", unit
+    publish("case-16", "flow-publish-16", 422, "RouteIneligible")
+    assert client.assignment("case-16") == held["case-16"], "the refused publication keeps the hold"
+    unit = confirm("flow-reconfirm-pair", unit)
+    assert publish("case-16", "flow-publish-16")["state"] == "Current"
+
+    # Pickup and the end of the transport task are not an admission or a confirmed exit.
+    for step in ("arrive", "pickup", "complete"):
+        unit = dispatch("progress", f"flow-{step}-pair", assignmentId=unit["assignmentId"], step=step,
+                        expectedVersion=unit["version"])
+    assert {item["state"] for item in requests().values()} == {"Completed"}
+    for case_id in party:
+        assert client.assignment(case_id)["status"] == "Reserved"
+        assert client.call("management/queries/cases/" + case_id)["progress"] != "ExitConfirmed"
+    assert client.reception("shelter-b")["counters"]["present"]["people"] == 0
+
+
 def exercise(base):
     client = Client(base)
     with LOCAL_HTTP.open(base + "/features", timeout=5) as response:
@@ -123,8 +207,10 @@ def exercise(base):
     assert departed["entries"][0]["outcome"] == "Departed"
     assert client.command("confirm-shelter-departure", departure) == departed
     assert client.shelters()["shelter-a"]["commitments"]["occupiedPlaces"] == before["occupiedPlaces"]
+    care_pair(client, group, evidence)
     print("Default sample flow passed: alert, draw, full shelters, bridge, explicit exit, required care, pending transport, "
-          "reservation, publication, closure withdrawal, replacement at another site, admission and departure.")
+          "reservation, publication, closure withdrawal, replacement at another site, admission and departure; then a "
+          "required-care pair with an approved plan, confirmed transport, one booking, publication and pickup.")
 
 
 if __name__ == "__main__":

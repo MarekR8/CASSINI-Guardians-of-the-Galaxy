@@ -185,6 +185,24 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - Dispatch does not check the caller. With sign-in enabled, the Gateway applies its roles.
   - The dashboard does not show or send the confirmation yet.
 
+- CI on `f2f659a` (checkpoint 14): all 11 jobs passed in both the `push` and `pull_request` runs, including the Dispatch PostgreSQL and notification suites, images and e2e.
+
+## Checkpoint 15 — a required-care pair in the default flow
+
+- `tests/sample_sheltering_flow.py` now continues in the same incident state after `case-14`: an approved Grouping plan for `case-15` and `case-16`, one Dispatch vehicle, one shared booking with `groupPlanRef` and the Dispatch `transportId`, publication for each person, then pickup and the end of the transport task. No destination fixture is used. No service code or contract changed.
+- Refusals in the flow:
+  - Before the transport is confirmed, both shelters are rejected with `TransportWindowUnavailable`.
+  - Booking only one person of the pair returns `RequiredCareSplit`.
+  - A replan removes the window, so the second publication returns `RouteIneligible` and keeps the hold. After a new confirmation, the same command succeeds.
+- Completing the transport task admits no one and confirms no exit: both assignments stay `Reserved`.
+- The existing Grouping evidence could not be used, because a plan must cover exactly the group's members and those sets include `case-14`. `data/demo/sheltering/sample-grouping.json` has a new set, `care-pair-north`, for Situation revision 1. It uses the existing synthetic source label. The other sets are unchanged.
+- The flow runs in the mandatory `offline_demo.py --test` (the `verify` job) and on the images in `verify-sheltering-images`.
+- Local, all passed: `offline_demo.py --test`, `--sheltering --test`, Grouping, reservations, publication, Dispatch transport, destination routing, browser and the Management tests. All base images were built, and `tests/sheltering_rehearsal.py --images-only` passed, including this flow, the check that there is no internet access, and the catalog restart. This also checks the Compose change from checkpoint 14. RabbitMQ, PostgreSQL and `tests/e2e` were not rerun locally. CI for this checkpoint is recorded below once it finishes.
+- Still open:
+  - The plan's route times in Grouping are synthetic evidence. Grouping does not compare them with the Dispatch window or with Routing's current route. Sheltering checks that the plan is approved and covers the people, but not that its destination or times match the booking.
+  - The pair's flow ends before shelter admission. `case-14` covers admission and departure.
+  - Already published routes stay `Current` when the plan is flagged or the transport window is removed.
+
 ## Next step
 
-Extend `tests/sample_sheltering_flow.py`, the mandatory default flow, to one required-care group in the same incident state: an approved Grouping plan, a transport window confirmed in Dispatch, one shared shelter reservation with `groupPlanRef` and the Dispatch `transportId`, publication for each person, and then pickup. Do not add a destination fixture to the default run. First check which Grouping evidence matches the flow's Situation revision, and reuse it if it does; otherwise add clearly labelled synthetic evidence. Include one refusal, such as a replan that removes the window and so blocks publication. Keep the existing flow for `case-14`.
+Handle routes that are already published when their evidence is lost. For a `Current` instruction whose group plan is under review, or whose Dispatch window was removed, decide and document a visible state. A reservation must not be shown as valid guidance. Start with a failing test: in the pair flow, `case-15` stays `Current` after the replan. Keep queries read-only, use the existing coordinator withdrawal, and never block a safe first leg. If this needs a new instruction state, update the contract, examples, board and panel in the same checkpoint.
