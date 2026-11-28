@@ -1,6 +1,6 @@
 """Draw the task 03 inputs for a visual check: deadlines, estimated people, flood source and shelters.
 
-Writes experiments/routing/out/inputs.png (ignored by Git). Requires matplotlib.
+Writes demo/routing/out/inputs.png (ignored by Git). Requires matplotlib.
 """
 
 import argparse

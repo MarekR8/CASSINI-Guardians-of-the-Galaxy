@@ -1,4 +1,4 @@
-"""Unit tests for the task 03 model on small hand-made graphs: python -m unittest discover -s experiments/routing"""
+"""Unit tests for the task 03 model on small hand-made graphs: python -m unittest discover -s demo/routing"""
 
 import copy
 import json

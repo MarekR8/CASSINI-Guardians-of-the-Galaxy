@@ -5,7 +5,7 @@ threshold at which the site or its last approach floods. T_safe is the first tim
 interpolated linearly between samples, in minutes after the plan start. A group may only choose a shelter it reaches
 by T_safe.
 
-    python experiments/routing/forecast.py                  # T_safe of the bundled synthetic Valencia forecast
+    python demo/routing/forecast.py                  # T_safe of the bundled synthetic Valencia forecast
 """
 
 import argparse

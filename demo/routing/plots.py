@@ -1,10 +1,10 @@
 """Figures and numbers for the task 03 maths note (docs/routing-math-note.md).
 
 Runs the Valencia reference model for several theta values and for the baseline, then writes small PNGs to
-docs/images/routing/ and the numbers to experiments/routing/out/note-numbers.json. About 5 minutes.
+docs/images/routing/ and the numbers to demo/routing/out/note-numbers.json. About 5 minutes.
 
-    python experiments/routing/plots.py
-    python experiments/routing/plots.py --replot    # redraw from out/note-numbers.json without running the model
+    python demo/routing/plots.py
+    python demo/routing/plots.py --replot    # redraw from out/note-numbers.json without running the model
 """
 
 import json
@@ -55,7 +55,7 @@ def style(axis, title, ylabel):
 
 def main():
     if "--replot" in sys.argv:
-        draw(json.loads((ROOT / "experiments/routing/out/note-numbers.json").read_text(encoding="utf-8")))
+        draw(json.loads((ROOT / "demo/routing/out/note-numbers.json").read_text(encoding="utf-8")))
         return
     numbers = {"thetas": THETAS, "theta": {}, "compare": {}}
     runs = {}
@@ -83,7 +83,7 @@ def main():
     numbers["compare"] = {"baseline 1/t": summary(baseline), "logit, lambda 1": summary(no_weight),
                           "logit, lambda 5": summary(runs[0.3]), "logit, lambda 5 + forecast": summary(with_forecast)}
 
-    out = ROOT / "experiments/routing/out"
+    out = ROOT / "demo/routing/out"
     out.mkdir(exist_ok=True)
     (out / "note-numbers.json").write_text(json.dumps(numbers, indent=1) + "\n", encoding="utf-8")
     draw(numbers)

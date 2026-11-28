@@ -4,8 +4,8 @@ Each case is self-contained: graph (cassini.evacuation-input.v1), people and dea
 shelters, the full parameters and extra closures. expected.json keeps full precision so the C# port can be
 checked with a tolerance of 1e-6.
 
-    python experiments/routing/fixtures.py            # rewrite cases and expected.json
-    python experiments/routing/fixtures.py --check    # fail if the model no longer reproduces expected.json
+    python demo/routing/fixtures.py            # rewrite cases and expected.json
+    python demo/routing/fixtures.py --check    # fail if the model no longer reproduces expected.json
 """
 
 import argparse
