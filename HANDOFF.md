@@ -237,6 +237,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - The event-driven board does not check the plan or transport. Vehicle capacity and partial boarding limits from checkpoint 14 remain.
   - The dashboard can show and withdraw these routes, but it cannot confirm transport.
 
+- CI on `3e5a4bf` (checkpoint 17): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Check a published shelter route against new road closures (INV-01). Start with a failing test: publish a route, then close one of its segments without changing the shelter. The state must not stay `Current`. The route's segments are not stored in the instruction today. Store them at publication as an optional field, then let Routing compare them with the current closures, without using the exercise clock or the person's position. A closure elsewhere must not cause a review. An older route without stored segments must be shown as not verified, not as safe. Show a confirmed conflict as `ReviewRequired`, keep queries read-only and use the existing withdrawal. Decide, and document, how to treat segments a person has already passed, because a confirmed position or exit is the only evidence for that.
