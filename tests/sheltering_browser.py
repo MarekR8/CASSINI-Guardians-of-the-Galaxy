@@ -32,6 +32,11 @@ def assignments(client):
             client.call("sheltering/queries/shelter-assignments?incidentId=" + INCIDENT)["assignments"]}
 
 
+def instruction_states(client, cases):
+    return {case_id: client.call(f"sheltering/queries/shelter-instruction?incidentId={INCIDENT}&caseId={case_id}"
+                                 f"&legId={item['legId']}")["state"] for case_id, item in cases.items()}
+
+
 def journey(page, base, tokens, shots):
     def use_token(name):
         page.fill("#sheltering-token-input", tokens[name] if name else "")
@@ -48,6 +53,7 @@ def journey(page, base, tokens, shots):
     expect(rows).to_have_count(5, timeout=20_000)
     client = owners.Client(base)
     expected = assignments(client)
+    states = instruction_states(client, expected)
     # The SH-T04 exercise races two people for the last place, so who is withdrawn varies between runs.
     # Pick the people from the owners' state, not from fixed IDs.
     by_status = {}
@@ -55,6 +61,8 @@ def journey(page, base, tokens, shots):
         by_status.setdefault(item["status"], []).append(case_id)
     withdrawn_case = by_status["AwaitingReplacement"][0]
     reserved_case = by_status["Reserved"][0]
+    # The exercise publishes the reserved assisted party member through Routing (SH-T06) before this journey.
+    assert states[reserved_case] == "Current", states
     reserved_at = expected[reserved_case]["reservation"]["shelterId"]
     present_case = by_status["Admitted"][0]
     present_at = expected[present_case]["reservation"]["shelterId"]
@@ -65,7 +73,13 @@ def journey(page, base, tokens, shots):
     for case_id, item in expected.items():
         row = page.locator(f"#sheltering-assignments tr[data-case-id='{case_id}']")
         expect(row).to_have_attribute("data-status", item["status"])
-        expect(row.locator(".fact-route")).to_contain_text("nieopublikowana")
+        # The route column follows Routing's instruction, not the hold: only a Current instruction reads as published.
+        route = row.locator(".fact-route")
+        expect(route).to_have_attribute("data-instruction", states[case_id])
+        if states[case_id] == "Current":
+            expect(route).to_contain_text("opublikowana · trasa")
+        else:
+            expect(route).not_to_contain_text("opublikowana")
         expect(row.locator(".fact-checkin")).to_contain_text("brak właściciela")
         expect(row.locator(".fact-reception")).to_contain_text("brak uprawnień")
     withdrawn = page.locator(f"#sheltering-assignments tr[data-case-id='{withdrawn_case}'] .fact-reservation")
@@ -85,6 +99,10 @@ def journey(page, base, tokens, shots):
         f"{present_at} · obecny")
     page.locator("#sheltering-reception button", has_text=f"Przyjmij {reserved_case}").click()
     expect(page.locator("#sheltering-status")).to_contain_text("RoleNotPermitted")
+    # The published route and the reservation are separate facts from separate owners.
+    published = page.locator(f"#sheltering-assignments tr[data-case-id='{reserved_case}'] .fact-route")
+    expect(published).to_contain_text("opublikowana · trasa 1")
+    expect(published.locator("button")).to_have_count(0)
     shot("2-coordinator")
 
     # Connection lost: the last observed revision is labelled and nothing reads as a current instruction.
@@ -94,7 +112,9 @@ def journey(page, base, tokens, shots):
     expect(page.locator("#sheltering-status")).to_have_attribute("data-stale", "true")
     expect(reserved).to_have_text(f"ostatnio: zarezerwowano w {reserved_at} (niepotwierdzone)")
     expect(withdrawn).to_contain_text("wycofana")
+    expect(published).to_have_text("ostatnio: opublikowana · trasa 1 (niepotwierdzone)")
     expect(page.locator("#sheltering-reception button")).to_have_count(0)
+    expect(page.locator("#sheltering-assignments button")).to_have_count(0)
     shot("3-stale")
     page.unroute("**/api/sheltering/**")
 
@@ -118,6 +138,11 @@ def journey(page, base, tokens, shots):
     row = page.locator(f"#sheltering-assignments tr[data-case-id='{reserved_case}']")
     expect(row.locator(".fact-reception")).to_contain_text(f"{reserved_at} · obecny")
     expect(row).to_have_attribute("data-status", "Admitted")
+    # Admission does not withdraw the route by itself: it is shown as guidance to withdraw, then withdrawn by Routing.
+    expect(published).to_have_attribute("data-instruction", "WithdrawalPending")
+    published.locator("button", has_text="Wycofaj trasę").click()
+    expect(published).to_have_attribute("data-instruction", "Withdrawn")
+    expect(published).to_have_text("wycofana · ArrivedAtShelter (trasa 1)")
     shot("4-operator-b")
 
 
