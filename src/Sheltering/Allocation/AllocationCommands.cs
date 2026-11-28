@@ -406,7 +406,8 @@ internal sealed class AllocationCommands(
         }
     }
 
-    private static void RequirePlan(ApprovedPlan? plan, GroupPlanRef reference, IEnumerable<string> caseIds)
+    /// <summary>Shared by the booking and its publication, so both need the same current, approved plan.</summary>
+    internal static void RequirePlan(ApprovedPlan? plan, GroupPlanRef reference, IEnumerable<string> caseIds)
     {
         if (plan is null)
             throw new SiteCatalogError(422, "GroupPlanNotFound", "The referenced group has no approved plan.");
