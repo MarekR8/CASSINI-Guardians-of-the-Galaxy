@@ -44,17 +44,28 @@ export function initSheltering() {
 
   $('sheltering-token').addEventListener('submit', event => {
     event.preventDefault();
-    token = $('sheltering-token-input').value.trim() || null;
-    outcome = '';
+    const entered = $('sheltering-token-input').value.trim() || null;
     $('sheltering-token-input').value = '';
+    useToken(entered);
+  });
+  $('sheltering-token-clear').addEventListener('click', () => useToken(null));
+
+  function useToken(value) {
+    // What one account could read is never shown to the next one, not even as the last known state.
+    if (value !== token) {
+      last = null;
+      clearData();
+    }
+    token = value;
+    outcome = '';
     $('sheltering-token-state').textContent = token ? 'Token operatora aktywny' : 'Bez tokenu';
     refresh();
-  });
-  $('sheltering-token-clear').addEventListener('click', () => {
-    token = null;
-    $('sheltering-token-state').textContent = 'Bez tokenu';
-    refresh();
-  });
+  }
+
+  function clearData() {
+    for (const id of ['sheltering-sites', 'sheltering-reception', 'sheltering-groups']) $(id).replaceChildren();
+    $('sheltering-assignments').querySelector('tbody').replaceChildren();
+  }
 
   subscribe((vm, info) => {
     if (info.reason === 'redraw') return;
@@ -92,11 +103,15 @@ export function initSheltering() {
     const at = encodeURIComponent(context.at);
     const incident = encodeURIComponent(context.incidentId);
     try {
-      const [points, shelters, assignments] = await Promise.all([
+      const [points, shelters, allocation] = await Promise.all([
         call('situation', 'queries/assembly-points?incidentId=' + incident + '&at=' + at),
         call('sheltering', 'queries/shelter-availability?at=' + at),
-        call('sheltering', 'queries/shelter-assignments?incidentId=' + incident),
+        optional('sheltering', 'queries/shelter-assignments?incidentId=' + incident),
       ]);
+      // A refusal is a known answer and is shown as such; any other failure makes the whole read stale.
+      const denied = !allocation.ok && [401, 403].includes(allocation.status) ? allocation.status : null;
+      if (!allocation.ok && !denied) throw new Error('Assignments unavailable');
+      const assignments = allocation.ok ? allocation.body : { revision: null, assignments: [] };
       // Reception needs an operator token when the Stage B role boundary is on; a refusal is shown, not hidden.
       const reception = await optional('sheltering', 'queries/shelter-reception?incidentId=' + incident + '&at=' + at);
       const groupIds = [...new Set(assignments.assignments.map(item => item.groupPlanRef?.groupId).filter(Boolean))];
@@ -109,7 +124,7 @@ export function initSheltering() {
       if (current !== sequence) return;
       last = {
         observedAt: new Date(), situationRevision: shelters.situationRevision, assignmentRevision: assignments.revision,
-        points: points.assemblyPoints, shelters: shelters.shelters, assignments: assignments.assignments,
+        points: points.assemblyPoints, shelters: shelters.shelters, assignments: assignments.assignments, denied,
         reception, plans: Object.fromEntries(plans), instructions: Object.fromEntries(instructions), cases: context.cases ?? [],
         consistent: points.situationRevision === shelters.situationRevision,
       };
@@ -129,12 +144,11 @@ export function initSheltering() {
     if (!last) {
       status.textContent = 'Nie udało się odczytać schronień. Brak potwierdzonych wskazań.';
       badge.textContent = 'Brak danych';
-      for (const id of ['sheltering-sites', 'sheltering-reception', 'sheltering-groups', 'sheltering-assignments'])
-        $(id).replaceChildren();
+      clearData();
       return;
     }
     const time = last.observedAt.toLocaleTimeString('pl-PL');
-    badge.textContent = `Rewizja sytuacji ${last.situationRevision ?? '—'} · przydziały ${last.assignmentRevision}`;
+    badge.textContent = `Rewizja sytuacji ${last.situationRevision ?? '—'} · przydziały ${last.assignmentRevision ?? '—'}`;
     status.textContent = (stale
       ? `Dane nieaktualne: ostatni spójny odczyt o ${time} (rewizja ${last.situationRevision ?? '—'}). Żadna wytyczna poniżej nie jest bieżąca.`
       : `Dane ćwiczeniowe · odczyt o ${time}.`) + (outcome ? ' ' + outcome : '');
@@ -186,7 +200,16 @@ export function initSheltering() {
     }));
   }
 
+  function deniedText() {
+    return last.denied === 401 ? 'Podaj token koordynatora albo operatora schronienia, aby zobaczyć przydziały.'
+      : 'Ten token nie pozwala zobaczyć przydziałów w tym incydencie.';
+  }
+
   function renderGroups() {
+    if (last.denied) {
+      $('sheltering-groups').replaceChildren(record('Grupy', deniedText()));
+      return;
+    }
     const entries = Object.entries(last.plans);
     $('sheltering-groups').replaceChildren(...(entries.length ? entries.map(([groupId, plan]) => {
       if (!plan.ok) return record(groupId, 'Brak zatwierdzonego planu podróży.');
@@ -201,6 +224,14 @@ export function initSheltering() {
   function renderAssignments(stale) {
     const reception = last.reception.ok ? last.reception.body.shelters : [];
     const body = $('sheltering-assignments').querySelector('tbody');
+    if (last.denied) {
+      const row = element('tr');
+      const message = cell(deniedText());
+      message.colSpan = 7;
+      row.append(message);
+      body.replaceChildren(row);
+      return;
+    }
     body.replaceChildren(...last.assignments.map(assignment => {
       const person = last.cases.find(item => item.caseId === assignment.caseId);
       const admission = reception.flatMap(site => site.admissions.map(entry => ({ ...entry, shelterId: site.shelterId })))

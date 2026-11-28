@@ -6,7 +6,8 @@ using Cassini.Routing.Publication;
 
 namespace Cassini.Routing.Destinations;
 
-internal sealed record DestinationSources(Uri Situation, Uri Sheltering, Uri Management, string? GroupingReadToken = null);
+internal sealed record DestinationSources(Uri Situation, Uri Sheltering, Uri Management, string? GroupingReadToken = null,
+    string? ShelteringReadToken = null);
 internal sealed record AssemblyPointCatalog(int? Revision, int? SituationRevision, DateTimeOffset? At,
     JsonElement[]? AssemblyPoints);
 internal sealed record ShelterAvailabilityCatalog(int? Revision, int? SituationRevision, DateTimeOffset? At,
@@ -73,7 +74,7 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
         var path = $"queries/shelter-assignment?incidentId={Uri.EscapeDataString(incidentId)}" +
             $"&caseId={Uri.EscapeDataString(caseId)}&legId={Uri.EscapeDataString(legId)}";
         var response = await ReadResponse<ShelterAssignmentResponse>(new Uri(sources.Sheltering, path), cancellation, code,
-            notFoundCode: "AssignmentNotFound");
+            sources.ShelteringReadToken, notFoundCode: "AssignmentNotFound");
         if (response is null)
             return null;
         if (response.Assignment is not { Version: > 0 } assignment || assignment.IncidentId != incidentId ||

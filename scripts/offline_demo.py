@@ -90,9 +90,11 @@ def start_services(port, data_dir, scenario="sample", city_directory=None, shelt
             env["Sheltering__OperatorsFile"] = str(exercise_operators(data_dir))
             # Only Sheltering may publish through Routing in this mode. The token is random for every start.
             token = secrets.token_urlsafe(24)
-            publication = {"Routing__PublicationToken": token,
-                           "Routing__PublicationTokenSha256": hashlib.sha256(token.encode()).hexdigest()}
-            env.update({name: value for name, value in publication.items() if name.casefold() not in configured_names})
+            tokens = json.loads((data_dir / "operator-tokens.json").read_text(encoding="utf-8"))
+            credentials = {"Routing__PublicationToken": token,
+                           "Routing__PublicationTokenSha256": hashlib.sha256(token.encode()).hexdigest(),
+                           "Sheltering__ReadToken": tokens["routing-reader"]}
+            env.update({name: value for name, value in credentials.items() if name.casefold() not in configured_names})
     children = []
     try:
         for directory, assembly, offset in services:
@@ -126,14 +128,18 @@ EXERCISE_OPERATORS = {
     "op-shelter-b": ("shelter-operator", "incident-42", ["shelter-b"]),
     "coordinator-42": ("coordinator", "incident-42", []),
     "op-other-incident": ("shelter-operator", "incident-99", ["shelter-a"]),
+    "coordinator-99": ("coordinator", "incident-99", []),
+    "routing-reader": ("assignment-reader", "incident-42", []),
 }
 
 
 def exercise_operators(data_dir):
     """Generate random tokens once per state directory. Only their hashes go to the service; nothing is in Git."""
     tokens_file, operators_file = data_dir / "operator-tokens.json", data_dir / "operators.json"
-    if not tokens_file.is_file():
-        tokens = {name: secrets.token_urlsafe(24) for name in EXERCISE_OPERATORS}
+    tokens = json.loads(tokens_file.read_text(encoding="utf-8")) if tokens_file.is_file() else {}
+    if tokens.keys() != EXERCISE_OPERATORS.keys():
+        # Keep the tokens already handed out when an older state directory gets new accounts.
+        tokens = {name: tokens.get(name) or secrets.token_urlsafe(24) for name in EXERCISE_OPERATORS}
         tokens_file.write_text(json.dumps(tokens), encoding="utf-8")
         operators_file.write_text(json.dumps({"operators": [
             {"operatorId": name, "role": role, "incidentId": incident, "shelterIds": shelters,

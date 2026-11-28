@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sheltering_reservations_integration import (EXPIRES, INCIDENT, LEG, Client, reserve, target, use_fixtures)
+from sheltering_reservations_integration import (AT, CLEAR_BY, EXPIRES, INCIDENT, LEG, Client, reserve, target, use_fixtures)
 from offline_demo import ARTIFACTS, build, start_services
 
 CASE = "case-31"
@@ -149,8 +149,8 @@ def coordinator_scope(base, tokens, saved):
     coordinator = Client(base, token=tokens["coordinator-42"])
 
     def facts():
-        assignments = anonymous.query("sheltering/queries/shelter-assignments", {"incidentId": INCIDENT})
-        outbox = anonymous.query("sheltering/queries/allocation-outbox", {"after": 0})["entries"]
+        assignments = coordinator.query("sheltering/queries/shelter-assignments", {"incidentId": INCIDENT})
+        outbox = coordinator.query("sheltering/queries/allocation-outbox", {"after": 0})["entries"]
         return assignments, len(outbox), route_events(anonymous)
 
     def commands(incident):
@@ -189,11 +189,55 @@ def coordinator_scope(base, tokens, saved):
     assert opened["assignment"]["status"] == "Pending", opened
 
 
+def read_scope(base, tokens):
+    """With operator accounts, each role reads only what it needs. case-31 is reserved at shelter-a, case-32 nowhere."""
+    ref = {"incidentId": INCIDENT, "caseId": CASE, "legId": LEG}
+    one, listed, guidance = "shelter-assignment", "shelter-assignments", "shelter-instruction"
+    reads = {
+        one: ref, listed: {"incidentId": INCIDENT}, guidance: ref, "allocation-evidence": ref,
+        "allocation-outbox": {"after": 0},
+        "shelter-candidates": {"incidentId": INCIDENT, "legId": LEG, "caseIds": "case-32", "mode": "walking",
+                               "node": "walk-start", "at": AT, "clearBy": CLEAR_BY},
+    }
+    allowed = {"coordinator-42": set(reads), "op-shelter-a": {one, listed, guidance}, "routing-reader": {one}}
+
+    def read(client, name, args, expected=200, code=None):
+        return client.query("sheltering/queries/" + name, args, expected, code)
+
+    for name, args in reads.items():
+        for client in (Client(base), Client(base, token="not-a-token")):
+            read(client, name, args, 401, "AuthenticationRequired")
+        for account, names in allowed.items():
+            read(Client(base, token=tokens[account]), name, args,
+                 *((200,) if name in names else (403, "RoleNotPermitted")))
+        if "incidentId" in args:
+            read(Client(base, token=tokens["coordinator-99"]), name, args, 403, "IncidentNotAssigned")
+    # The incident is never implied, and another incident's coordinator gets no personal events from the outbox.
+    read(Client(base, token=tokens["coordinator-42"]), listed, {}, 403, "IncidentNotAssigned")
+    foreign = read(Client(base, token=tokens["coordinator-99"]), "allocation-outbox", {"after": 0})["entries"]
+    assert all(entry["event"]["type"] != "ShelterAssignmentChanged.v1" for entry in foreign), foreign
+    own = read(Client(base, token=tokens["coordinator-42"]), "allocation-outbox", {"after": 0})["entries"]
+    assert any(entry["event"]["type"] == "ShelterAssignmentChanged.v1" for entry in own), own
+
+    # A shelter operator sees only the people reserved at an assigned shelter.
+    at_a, at_b = (Client(base, token=tokens[name]) for name in ("op-shelter-a", "op-shelter-b"))
+    assert [item["caseId"] for item in read(at_a, listed, {"incidentId": INCIDENT})["assignments"]] == [CASE]
+    assert read(at_b, listed, {"incidentId": INCIDENT})["assignments"] == []
+    for name in (one, guidance):
+        read(at_a, name, {**ref, "caseId": "case-32"}, 403, "ShelterNotAssigned")
+        read(at_b, name, ref, 403, "ShelterNotAssigned")
+    # Routing's account has no access to reception.
+    reader = Client(base, token=tokens["routing-reader"])
+    assert read(reader, "shelter-reception", {"incidentId": INCIDENT})["shelters"] == []
+    read(reader, "shelter-reception", {"shelterId": "shelter-a"}, 403, "ShelterNotAssigned")
+
+
 def service_scope(base, tokens):
     """With a publication credential, only Sheltering's workflow changes a Routing instruction."""
     coordinator = Client(base, token=tokens["coordinator-42"])
     coordinator.configure("shelter-a", "reopen-a-protected", status="open")
     held = book(coordinator, "book-a-protected", "shelter-a")
+    read_scope(base, tokens)
     hold = held["reservation"]
     before = instruction(coordinator)["instruction"]
     events = route_events(coordinator)
@@ -255,11 +299,23 @@ def main():
         with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
             coordinator = Client(base, token=tokens["coordinator-42"])
             assert reconcile(coordinator, "withdraw-protected", version)["state"] == "Withdrawn"
+            coordinator.configure("shelter-a", "reopen-a-reader", status="open")
+            held = book(coordinator, "book-a-reader", "shelter-a")
+        # Without a valid reader account Routing cannot verify the hold, so it publishes nothing.
+        os.environ["Sheltering__ReadToken"] = "synthetic-wrong-token"
+        try:
+            with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
+                coordinator = Client(base, token=tokens["coordinator-42"])
+                events = route_events(coordinator)
+                reconcile(coordinator, "publish-reader", held["version"], 503, "RoutingUnavailable")
+                assert instruction(coordinator)["state"] == "PendingPublication" and route_events(coordinator) == events
+        finally:
+            del os.environ["Sheltering__ReadToken"]
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
           "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
-          "incident's coordinator changed assignments and instructions, and Routing accepted only Sheltering's "
-          "service credential.")
+          "incident's coordinator changed assignments and instructions, Routing accepted only Sheltering's "
+          "service credential, and each account read only its own scope.")
 
 
 if __name__ == "__main__":

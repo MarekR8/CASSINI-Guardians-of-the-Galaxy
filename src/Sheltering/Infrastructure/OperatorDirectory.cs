@@ -18,7 +18,7 @@ internal interface ICoordinatorCommand
 }
 
 /// <summary>
-/// Stage B role boundary for reception and for allocation and publication commands. Accounts come from <c>Sheltering:OperatorsFile</c>, which holds only SHA-256
+/// Stage B role boundary for reception, allocation and publication. Accounts come from <c>Sheltering:OperatorsFile</c>, which holds only SHA-256
 /// hashes of bearer tokens and is generated outside Git for each exercise. Authority comes from the token, never from
 /// the request body. Without the file, the Stage A exercise runs unauthenticated with synthetic roles.
 /// </summary>
@@ -26,6 +26,8 @@ internal sealed class OperatorDirectory
 {
     internal const string ShelterOperator = "shelter-operator";
     internal const string Coordinator = "coordinator";
+    // Service account for Routing: reads one named assignment to verify a hold, and nothing else.
+    internal const string AssignmentReader = "assignment-reader";
 
     private sealed record Account(string? OperatorId, string? Role, string? IncidentId, string[]? ShelterIds,
         string? TokenSha256);
@@ -42,7 +44,7 @@ internal sealed class OperatorDirectory
         byHash = new(StringComparer.Ordinal);
         foreach (var account in accounts)
         {
-            if (!SiteRules.IsId(account.OperatorId) || account.Role is not (ShelterOperator or Coordinator) ||
+            if (!SiteRules.IsId(account.OperatorId) || account.Role is not (ShelterOperator or Coordinator or AssignmentReader) ||
                 !SiteRules.IsId(account.IncidentId) || account.TokenSha256 is not { Length: 64 } hash ||
                 (account.ShelterIds ?? []).Any(id => !SiteRules.IsId(id)) ||
                 (account.Role == ShelterOperator && account.ShelterIds is not { Length: > 0 }))
@@ -102,12 +104,38 @@ internal sealed class OperatorDirectory
             return;
         if (incidentId is not null && incidentId != caller.IncidentId)
             throw new SiteCatalogError(403, "IncidentNotAssigned", "The account is not assigned to this incident.");
-        if (caller.Role == ShelterOperator && shelterId is not null && !caller.ShelterIds.Contains(shelterId))
+        if (shelterId is not null && !CanSee(caller, shelterId))
             throw new SiteCatalogError(403, "ShelterNotAssigned", "The account is not assigned to this shelter.");
     }
 
     internal static bool CanSee(OperatorIdentity? caller, string shelterId) =>
-        caller is null || caller.Role == Coordinator || caller.ShelterIds.Contains(shelterId);
+        caller is null || caller.Role == Coordinator ||
+        (caller.Role == ShelterOperator && caller.ShelterIds.Contains(shelterId));
+
+    /// <summary>Assignments and instructions name people, so the incident must be given and be the account's own.</summary>
+    internal static void RequireCaseReader(OperatorIdentity? caller, string? incidentId, params string[] roles)
+    {
+        RequireRole(caller, roles);
+        if (caller is not null && incidentId != caller.IncidentId)
+            throw new SiteCatalogError(403, "IncidentNotAssigned", "The account is not assigned to this incident.");
+    }
+
+    internal static void RequireRole(OperatorIdentity? caller, params string[] roles)
+    {
+        if (caller is not null && !roles.Contains(caller.Role))
+            throw new SiteCatalogError(403, "RoleNotPermitted", "This account role cannot read this data.");
+    }
+
+    /// <summary>A shelter operator sees a person only through a reservation at an assigned shelter.</summary>
+    internal static bool CanSeeCase(OperatorIdentity? caller, string? reservedShelterId) =>
+        caller is null || caller.Role != ShelterOperator ||
+        (reservedShelterId is not null && CanSee(caller, reservedShelterId));
+
+    internal static void RequireCase(OperatorIdentity? caller, string? reservedShelterId)
+    {
+        if (!CanSeeCase(caller, reservedShelterId))
+            throw new SiteCatalogError(403, "ShelterNotAssigned", "The account is not assigned to this person's shelter.");
+    }
 
     private static SiteCatalogError Unauthenticated() =>
         new(401, "AuthenticationRequired", "Sign in with an exercise operator token.");
