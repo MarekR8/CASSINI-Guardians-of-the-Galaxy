@@ -128,16 +128,22 @@ app.MapPost("/commands/confirm-shelter-departure", (ConfirmShelterDepartureComma
 
 // SH-T04 allocation (SH-W4): reads never mutate state; every write commits assignments and shelter holds together.
 // With Sheltering:OperatorsFile, these writes and the SH-T06 publication need a coordinator of every referenced incident.
+// Reads need the account's own incident; each handler names the roles and limits shelter operators to their sites.
 var coordinatorCommands = app.MapGroup("")
     .AddEndpointFilter(app.Services.GetRequiredService<OperatorDirectory>().RequireCoordinator);
-app.MapGet("/queries/shelter-assignment", (string? incidentId, string? caseId, string? legId, AllocationQueries handler) =>
-    handler.GetAssignment(incidentId, caseId, legId));
-app.MapGet("/queries/shelter-assignments", (string? incidentId, AllocationQueries handler) => handler.GetAssignments(incidentId));
+app.MapGet("/queries/shelter-assignment", (string? incidentId, string? caseId, string? legId, AllocationQueries handler,
+    OperatorDirectory operators, HttpContext context) =>
+    handler.GetAssignment(incidentId, caseId, legId, operators.Authenticate(context)));
+app.MapGet("/queries/shelter-assignments", (string? incidentId, AllocationQueries handler, OperatorDirectory operators,
+    HttpContext context) => handler.GetAssignments(incidentId, operators.Authenticate(context)));
 app.MapGet("/queries/shelter-candidates", ([AsParameters] CandidateRequest request, AllocationQueries handler,
-    CancellationToken cancellation) => handler.GetCandidates(request, cancellation));
-app.MapGet("/queries/allocation-outbox", (long? after, AllocationQueries handler) => handler.GetOutbox(after));
-app.MapGet("/queries/allocation-evidence", (string? incidentId, string? caseId, string? legId, AllocationQueries handler) =>
-    handler.GetEvidence(incidentId, caseId, legId));
+    OperatorDirectory operators, HttpContext context, CancellationToken cancellation) =>
+    handler.GetCandidates(request, operators.Authenticate(context), cancellation));
+app.MapGet("/queries/allocation-outbox", (long? after, AllocationQueries handler, OperatorDirectory operators,
+    HttpContext context) => handler.GetOutbox(after, operators.Authenticate(context)));
+app.MapGet("/queries/allocation-evidence", (string? incidentId, string? caseId, string? legId, AllocationQueries handler,
+    OperatorDirectory operators, HttpContext context) =>
+    handler.GetEvidence(incidentId, caseId, legId, operators.Authenticate(context)));
 coordinatorCommands.MapPost("/commands/open-shelter-assignment", (OpenShelterAssignmentCommand command, AllocationCommands handler,
     CancellationToken cancellation) => handler.Open(command, cancellation));
 coordinatorCommands.MapPost("/commands/reserve-shelter-places", (ReserveShelterPlacesCommand command, AllocationCommands handler,
@@ -150,13 +156,18 @@ coordinatorCommands.MapPost("/commands/release-shelter-reservation", (ReleaseShe
     AllocationCommands handler, CancellationToken cancellation) => handler.Release(command, cancellation));
 // SH-T06 publication: a committed booking is published through Routing as a separate, retryable step.
 app.MapGet("/queries/shelter-instruction", (string? incidentId, string? caseId, string? legId, InstructionWorkflow handler,
-    CancellationToken cancellation) => handler.Get(incidentId, caseId, legId, cancellation));
+    OperatorDirectory operators, HttpContext context, CancellationToken cancellation) =>
+    handler.Get(incidentId, caseId, legId, operators.Authenticate(context), cancellation));
 coordinatorCommands.MapPost("/commands/reconcile-shelter-instruction", (ReconcileShelterInstructionCommand command,
     InstructionWorkflow handler, CancellationToken cancellation) => handler.Reconcile(command, cancellation));
 if (liveBus)
     app.MapGet("/queries/shelter-instruction-board", (string? incidentId, InstructionBoard board, AllocationStore store,
-        CancellationToken cancellation) => board.Read(incidentId, store.Read().State.Assignments.Values
-            .Where(item => item.IncidentId == incidentId).Select(item => item.Ref.Key), cancellation));
+        OperatorDirectory operators, HttpContext context, CancellationToken cancellation) =>
+    {
+        OperatorDirectory.RequireCaseReader(operators.Authenticate(context), incidentId, OperatorDirectory.Coordinator);
+        return board.Read(incidentId, store.Read().State.Assignments.Values
+            .Where(item => item.IncidentId == incidentId).Select(item => item.Ref.Key), cancellation);
+    });
 
 app.Run();
 

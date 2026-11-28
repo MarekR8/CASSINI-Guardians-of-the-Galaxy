@@ -116,15 +116,26 @@ These examples use the [hold fixture](../../../data/demo/sheltering/sample-holds
 
 ### Operator scope and transfers (SH-T05 Stage B)
 
-When `Sheltering:OperatorsFile` is set, the reception commands and queries, the allocation commands and `reconcile-shelter-instruction` require `Authorization: Bearer <token>`. The Gateway forwards the header. Each account in the file has `operatorId`, `role` (`shelter-operator` or `coordinator`), `incidentId`, `shelterIds` and `tokenSha256`. Only the hash is stored. `scripts/offline_demo.py` writes random exercise tokens into the temporary state directory.
+When `Sheltering:OperatorsFile` is set, the reception, allocation and instruction commands and queries require `Authorization: Bearer <token>`. The Gateway forwards the header. Each account in the file has `operatorId`, `role` (`shelter-operator`, `coordinator` or `assignment-reader`), `incidentId`, `shelterIds` and `tokenSha256`. Only the hash is stored. `scripts/offline_demo.py` writes random exercise tokens into the temporary state directory.
 
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `AuthenticationRequired` | 401 | No token, or a token that matches no account |
-| `RoleNotPermitted` | 403 | Only a shelter operator reports admissions and departures. Only a coordinator opens, reserves, reassigns, invalidates and releases assignments and reconciles instructions. |
+| `RoleNotPermitted` | 403 | Only a shelter operator reports admissions and departures. Only a coordinator opens, reserves, reassigns, invalidates and releases assignments and reconciles instructions. The role may also not be allowed to read this data (see below). |
 | `ShelterNotAssigned`, `IncidentNotAssigned` | 403 | Outside the account's shelters or incident |
 
-A coordinator command is refused when any incident it refers to, including each person in a batch and the `groupPlanRef`, is outside the account. The check runs before the receipt lookup, so a retry needs the same authority. Allocation and instruction queries do not check these accounts yet. `configure-shelter` uses `SiteCatalog:AccessMode` instead.
+A coordinator command is refused when any incident it refers to, including each person in a batch and the `groupPlanRef`, is outside the account. The check runs before the receipt lookup, so a retry needs the same authority. `configure-shelter` uses `SiteCatalog:AccessMode` instead.
+
+Reads need an explicit `incidentId` that matches the account, except `allocation-outbox`, which has no such parameter:
+
+| Query | Roles |
+| --- | --- |
+| `shelter-assignment` | Coordinator, `assignment-reader`, and a shelter operator when the person's reservation is at an assigned shelter |
+| `shelter-assignments`, `shelter-instruction` | Coordinator. A shelter operator gets only people whose reservation is at an assigned shelter (`403 ShelterNotAssigned` for another person's instruction). |
+| `shelter-candidates`, `allocation-evidence`, `shelter-instruction-board` | Coordinator |
+| `allocation-outbox` | Coordinator. Assignment events of other incidents are left out; availability events describe a site and stay. |
+
+`shelter-availability` contains no personal data and stays open. `assignment-reader` is Routing's service account and gives no access to reception. Set its token as `Sheltering__ReadToken` on Routing. Without a valid token, Routing cannot verify a hold: it publishes nothing and the booking stays `PendingPublication`.
 
 Set Routing's publication credential together with the accounts (see the [Routing contract](../routing/README.md#shelter-instruction-publication-sh-t06)). Without it, a direct call to Routing bypasses the coordinator check. If Routing refuses Sheltering's credential, `reconcile-shelter-instruction` returns `503 RoutingAccessDenied` and nothing is published or withdrawn.
 

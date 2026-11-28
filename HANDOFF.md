@@ -124,6 +124,21 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - Local: the events test passed once on the file store and 3 times on fresh PostgreSQL 17 with RabbitMQ 4.4. On the default build (0 warnings), the board tests, publication, `offline_demo.py --test`, `--sheltering --test` and reservations passed. All events and data are synthetic.
 - Still open: RabbitMQ's acknowledgement statistics lag (6, 10 and 12 were seen at the same point), so after the replay `settled` may return before every replayed event is handled. That could make the replay check too weak, but does not explain this failure. An existing gap read in the event handler still calls Routing, so a longer Routing outage can dead-letter a route event.
 
+- CI on `15ffad7`: all 11 jobs passed in both the `push` and `pull_request` runs.
+
+## Checkpoint 11 — scoped Sheltering reads
+
+- The owner approved this panel change: with operator accounts on, assignments need a token. Without accounts, the local demo works as before.
+- `shelter-assignment(s)`, `shelter-candidates`, `allocation-evidence`, `allocation-outbox`, `shelter-instruction` and the live-mode board now check the account. The coordinator reads its own incident. A shelter operator reads only assignments and instructions of people reserved at an assigned shelter. The outbox leaves out other incidents' assignment events. The Sheltering contract has the full table.
+- New role `assignment-reader` for Routing: it reads one named assignment and nothing else, including no reception data. Routing sends its token from `Sheltering:ReadToken`. If Sheltering refuses it, nothing is published and the booking stays `PendingPublication`. `start_services` sets the token and keeps existing tokens when an older state directory gets new accounts.
+- Panel: without permission, it shows public sites and a request for a token. A 401 or 403 is a known refusal, not stale data. Changing or clearing the token removes the previous account's data at once, also when offline. Also fixed: a failed first read removed the table body, which broke later rendering.
+- `tests/sheltering_publication_integration.py` (standard CI) covers roles, incidents, site scope, the outbox filter, no reception access for the reader, and a working and a wrong reader token. `tests/sheltering_browser.py` covers the panel without a token, an account change while offline, the operator's filtered rows and clearing the token. Accounts and tokens are synthetic.
+- Local, all passed: builds with 0 warnings; publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping, the board tests, the Routing checks, and the events test on RabbitMQ 4.4 with fresh PostgreSQL 17. The account checks on `shelter-instruction-board` have no test of their own, because the events test runs without accounts. Docker images and the `tests/e2e` suite were not rerun locally.
+- Still open:
+  - Routing's `route-instruction` and `route-outbox` queries, and the `reservationId` path of `first-leg`, do not check the caller. The first two return case, reservation and shelter IDs, so they bypass the new read rules.
+  - Each `Sheltering:ReadToken` covers one incident, like `Grouping:ReadToken`.
+  - The Compose and OIDC gaps from checkpoints 8 and 9, and the event test and gap-read limits from checkpoint 10, remain.
+
 ## Next step
 
-Protect Sheltering's allocation and instruction reads when operator accounts are on: `shelter-assignment(s)`, `shelter-candidates`, `allocation-outbox`, `allocation-evidence`, `shelter-instruction` and, in live mode, `shelter-instruction-board`. First add a reader credential that Routing sends for `shelter-assignment`, and decide what the panel shows without a token (`tests/sheltering_browser.py` currently expects anonymous assignment rows). Then connect revalidated group-plan and Dispatch transport evidence to the same-state reservation chain.
+Protect Routing's `route-instruction` and `route-outbox` with the existing service credential (Sheltering already sends it on every Routing call), and review what `first-leg` reveals for a `reservationId`. Update the tests that read these queries directly, such as `route_events` in `tests/sheltering_publication_integration.py`. Then connect revalidated group-plan and Dispatch transport evidence to the same-state reservation chain.

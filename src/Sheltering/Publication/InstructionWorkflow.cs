@@ -42,9 +42,13 @@ internal static class InstructionStates
 /// </summary>
 internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient routing)
 {
-    internal async Task<ShelterInstruction> Get(string? incidentId, string? caseId, string? legId, CancellationToken cancellation)
+    internal async Task<ShelterInstruction> Get(string? incidentId, string? caseId, string? legId, OperatorIdentity? caller,
+        CancellationToken cancellation)
     {
+        OperatorDirectory.RequireCaseReader(caller, incidentId, OperatorDirectory.Coordinator,
+            OperatorDirectory.ShelterOperator);
         var assignment = Find(Ref(incidentId, caseId, legId));
+        OperatorDirectory.RequireCase(caller, assignment.Reservation?.ShelterId);
         try
         {
             return View(assignment, await routing.GetInstruction(assignment.Ref.Key, cancellation));
