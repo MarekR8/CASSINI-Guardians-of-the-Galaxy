@@ -21,7 +21,8 @@ from urllib.request import Request
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sheltering_publication_integration import SUBJECT, book, publication, reconcile, route_outbox
+from sheltering_publication_integration import (CASE, SUBJECT, book, instruction, publication, reconcile,
+                                                route_outbox)
 from sheltering_reservations_integration import INCIDENT, Client, use_fixtures
 from offline_demo import ARTIFACTS, LOCAL_HTTP, ROOT, start_services
 
@@ -58,6 +59,13 @@ def board(client):
 
 def entry(client):
     return next(row for row in board(client)["entries"] if row["key"] == SUBJECT)
+
+
+def converged(client):
+    """The board holds the current version from both owners. They publish independently, so one can be ahead."""
+    row = next((row for row in board(client)["entries"] if row["key"] == SUBJECT), None)
+    return row is not None and (row["assignmentVersion"], row["instructionVersion"]) == (
+        client.assignment(CASE)["version"], instruction(client)["instruction"]["aggregateVersion"])
 
 
 def settled(client, acks):
@@ -100,11 +108,8 @@ def main():
         with start_services(args.port, folder, sheltering=True) as base:
             client = Client(base)
             saved = publication(client)
-            # The queue also carries Sheltering's own allocation events, so the ack count alone can be reached
-            # before the final withdrawal is consumed: wait for the board to reach it as well.
-            eventually(lambda: settled(client, len(saved["events"])) and any(
-                row["key"] == SUBJECT and row["state"] == "Withdrawn" for row in board(client)["entries"]),
-                       timeout=60)
+            # `settled` covers Routing's outbox and delayed broker statistics, not Sheltering's assignment events.
+            eventually(lambda: settled(client, len(saved["events"])) and converged(client), timeout=60)
             withdrawn = entry(client)
             assert (withdrawn["state"], withdrawn["routeVersion"], withdrawn["instructionVersion"]) == ("Withdrawn", None, 3)
             assert board(client)["counts"] == {"Withdrawn": 1}, board(client)
@@ -131,7 +136,7 @@ def main():
         live(os.environ["RABBITMQ_URI"])
         with start_services(args.port, folder, sheltering=True) as base:
             client = Client(base)
-            eventually(lambda: settled(client, delivered + 2 * len(events) + 2), timeout=60)
+            eventually(lambda: settled(client, delivered + 2 * len(events) + 2) and converged(client), timeout=60)
             restored = entry(client)
             assert (restored["state"], restored["routeVersion"], restored["instructionVersion"]) == ("Current", 3, 4), restored
             assert restored["reservationId"] == rebooked["reservation"]["reservationId"]

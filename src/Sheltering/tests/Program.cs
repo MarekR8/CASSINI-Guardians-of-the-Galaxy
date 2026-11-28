@@ -45,12 +45,41 @@ await using (await bus.SubscribeAsync(subscribed.Queue, subscribed.Bindings, sub
 }
 Check(await Snapshot(subscribed) == final, "The board bindings receive the stream through the in-memory bus.");
 
+// The two owners publish independently, so either one can be first on a new or restarted board.
+const string Leg = "incident-42/case-31/leg-shelter";
+var publishedFirst = steps.First(step => step.Event.Type == EventTypes.RoutePublished).Event;
+var publishedPayload = publishedFirst.ReadPayload<RouteEventPayload>();
+var reservedFacts = new AssignmentFacts(2, "Reserved", publishedPayload.Assignment!.ReservationId);
+var routeFirst = new InstructionBoard(new FixtureAuthority(reservedFacts, new(0, null, null)));
+await routeFirst.HandleAsync(publishedFirst, CancellationToken.None);
+Check(await Snapshot(routeFirst) == ("Current", publishedPayload.RouteVersion),
+    "A route event before any assignment event does not ask to withdraw a valid route.");
+
+var invalidated = steps.Last(step => step.Event.Type == EventTypes.ShelterAssignmentChanged).Event;
+var restarted = new FixtureAuthority(new(checked((int)invalidated.SubjectVersion), "AwaitingReplacement", null), CurrentRoute());
+var assignmentFirst = new InstructionBoard(restarted);
+await assignmentFirst.HandleAsync(invalidated, CancellationToken.None);
+Check(await Snapshot(assignmentFirst, Leg) == ("WithdrawalPending", 1),
+    "After a restart, an assignment event does not hide a route that Routing still holds.");
+await Snapshot(assignmentFirst, Leg);
+Check(restarted.RouteReads == 1, "The missing route facts are read once.");
+
+var unavailable = new FixtureAuthority(restarted.Assignment(Leg)!, null);
+var unverified = new InstructionBoard(unavailable);
+await unverified.HandleAsync(invalidated, CancellationToken.None);
+var unverifiedView = JsonSerializer.SerializeToElement(await unverified.Read("incident-42", [Leg], CancellationToken.None), json);
+Check(unverifiedView.GetProperty("unverified").GetInt32() == 1 && unverifiedView.GetProperty("entries").GetArrayLength() == 0,
+    "Without Routing the leg is unverified, not reported as having no instruction.");
+
 Console.WriteLine(failures == 0 ? $"Sheltering SH-W5 replay passed: {steps.Length} events." : $"{failures} check(s) failed.");
 return failures == 0 ? 0 : 1;
 
-async Task<(string?, int?)> Snapshot(InstructionBoard target)
+static RouteInstructionView CurrentRoute() => new(1, new InstructionRoute(1, new string('a', 64),
+    new InstructionAssignment(2, "held", "shelter-a"), 0, new(default, default), default), null);
+
+async Task<(string?, int?)> Snapshot(InstructionBoard target, params string[] keys)
 {
-    var view = JsonSerializer.SerializeToElement(await target.Read("incident-42", [], CancellationToken.None), json);
+    var view = JsonSerializer.SerializeToElement(await target.Read("incident-42", keys, CancellationToken.None), json);
     if (view.GetProperty("entries").EnumerateArray().SingleOrDefault() is not { ValueKind: JsonValueKind.Object } entry)
         return (null, null);
     Check(view.GetProperty("counts").GetProperty(entry.GetProperty("state").GetString()!).GetInt32() == 1, "Counted once.");
@@ -68,7 +97,7 @@ void Check(bool condition, string message)
     Console.Error.WriteLine("FAIL: " + message);
 }
 
-internal sealed class FixtureAuthority(AssignmentFacts assignment, RouteInstructionView route) : IInstructionAuthority
+internal sealed class FixtureAuthority(AssignmentFacts assignment, RouteInstructionView? route) : IInstructionAuthority
 {
     internal int AssignmentReads { get; private set; }
     internal int RouteReads { get; private set; }
@@ -82,6 +111,6 @@ internal sealed class FixtureAuthority(AssignmentFacts assignment, RouteInstruct
     public Task<RouteInstructionView> Route(string key, CancellationToken cancellation)
     {
         RouteReads++;
-        return Task.FromResult(route);
+        return route is null ? throw RoutingClient.Unavailable() : Task.FromResult(route);
     }
 }

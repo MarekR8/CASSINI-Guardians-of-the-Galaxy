@@ -60,7 +60,7 @@ A committed booking is not a route. The coordinator publishes it through Routing
 | --- | --- |
 | `GET /api/sheltering/queries/shelter-instruction?incidentId&caseId&legId` | Reads the assignment here and the [Routing instruction](../routing/README.md#shelter-instruction-publication-sh-t06) for the same leg. Returns `state`, `reason`, `assignment` and `instruction`. |
 | `POST /api/sheltering/commands/reconcile-shelter-instruction` | Takes `commandId`, `correlationId`, `incidentId`, `caseId`, `legId` and `expectedAssignmentVersion`. Reads both owners, then publishes the current hold, withdraws guidance the assignment no longer supports, or changes nothing. Returns the new state. |
-| `GET /api/sheltering/queries/shelter-instruction-board?incidentId` | Stage B only (`Integrations:Bus:Mode=live`). The event-driven board, with one row per leg and `counts` per state. |
+| `GET /api/sheltering/queries/shelter-instruction-board?incidentId` | Stage B only (`Integrations:Bus:Mode=live`). The event-driven board, with one row per leg and `counts` per state. The owners publish independently, so facts missing from one owner's events are read from that owner. A leg whose route facts cannot be read from Routing is left out of the rows and counted in `unverified`. |
 
 The `state` field takes these values:
 

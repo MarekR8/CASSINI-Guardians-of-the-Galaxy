@@ -82,7 +82,7 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - `docs/offline-demo.md` describes the column states. The SH-T07 task document is left as the historical spec.
 - Local (Windows, .NET 10.0.404, Playwright 1.49.1 Chromium): `tests/sheltering_browser.py` with build passed; `offline_demo.py --test --no-build` (including the default sample flow) and `--sheltering --test --no-build` passed; `git diff --check` passed. The Playwright `tests/e2e` suite does not touch this panel and was not rerun.
 
-- CI on `5ae1013`: the `pull_request` run passed. The `push` run failed in `verify-sheltering-events` at the board assertion right after `settled`. Cause: `sheltering.events` also carries Sheltering's own allocation events, so the ack threshold (count of Routing events) can be reached before the final withdrawal is consumed. The test now also waits for the board entry to reach `Withdrawn`; the assertion is unchanged. It passed 3 consecutive times locally on fresh RabbitMQ 4.4 + PostgreSQL 17. (A second run on the same database fails at booking because the state is not fresh; CI always starts empty.)
+- CI on `5ae1013`: the `pull_request` run passed. The `push` run failed in `verify-sheltering-events` at the board assertion right after `settled`. Cause: `sheltering.events` also carries Sheltering's own allocation events, so the ack threshold (count of Routing events) can be reached before the final withdrawal is consumed. The test now also waits for the board entry to reach `Withdrawn`; the assertion is unchanged. It passed 3 consecutive times locally on fresh RabbitMQ 4.4 + PostgreSQL 17. **This diagnosis was incomplete and the job failed again on `c555855`; see checkpoint 10.** (A second run on the same database fails at booking because the state is not fresh; CI always starts empty.)
 
 - CI on `fa4dd19`: the `push` and `pull_request` runs both passed. PR #37 was closed unmerged at 21:59 UTC and reopened on the owner's request; it remains the PR for this branch.
 
@@ -110,6 +110,19 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - The hash and the accounts are separate settings. Routing cannot tell that Sheltering requires accounts, so accounts without the hash leave the direct path open. This is documented in both contracts.
   - Compose does not forward `OperatorsFile` or the publication settings, so the protected mode is tested only with local processes.
   - The unprotected reads and the OIDC gap listed in checkpoint 8 remain.
+
+- CI on `c555855`: the `pull_request` run passed. In the `push` run 10 of 11 jobs passed; `verify-sheltering-events` failed at the "board keeps the withdrawal" assertion.
+
+## Checkpoint 10 — the instruction board handles either owner's events first
+
+- Cause: Sheltering and Routing publish independently, but the board assumed it knew both sides. Two defects, both reproduced in unit tests before the fix:
+  - A route event before any assignment event left `status` null, so a valid route read as `WithdrawalPending`, and a withdrawn one was compared against an incomplete row.
+  - An assignment event first on a restarted board left route version 0 for good, because `Read` skipped known legs. A route that Routing still held, and that had to be withdrawn, was hidden.
+- The CI logs do not show the row's contents. Holding back Sheltering's assignment events on RabbitMQ (binding removed, then restored) reproduced the same failing assertion on the unfixed board: the row was captured at assignment version 0 and later became 6. Unforced runs (6 and 10) did not hit this order. With the fix, the forced run passes.
+- `InstructionBoard`: a route event for a leg without assignment facts reads them from Sheltering's local store. `Read` gets missing route facts from Routing once. If Routing is unavailable, the leg is counted in `unverified` and left out of the rows. The route read is not done in the assignment event handler, so a Routing outage does not send those events to the dead-letter queue. The response shape did not change.
+- `tests/sheltering_events_integration.py` now waits until the board has both owners' current versions, also after the final restart. The assertions are unchanged. `src/Sheltering/tests` covers both orders and the unavailable Routing case.
+- Local: the events test passed once on the file store and 3 times on fresh PostgreSQL 17 with RabbitMQ 4.4. On the default build (0 warnings), the board tests, publication, `offline_demo.py --test`, `--sheltering --test` and reservations passed. All events and data are synthetic.
+- Still open: RabbitMQ's acknowledgement statistics lag (6, 10 and 12 were seen at the same point), so after the replay `settled` may return before every replayed event is handled. That could make the replay check too weak, but does not explain this failure. An existing gap read in the event handler still calls Routing, so a longer Routing outage can dead-letter a route event.
 
 ## Next step
 
