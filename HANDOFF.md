@@ -256,6 +256,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - The check does not cover other hazards or a route's expiry. The panel marks an expired route, but the state stays `Current`.
   - The limits of transport and plan checks from checkpoints 14 to 17, and the configuration and access gaps from checkpoints 8 to 12, remain.
 
+- CI on `c8d5cc2` (checkpoint 18): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Make the event-driven board (`shelter-instruction-board`, live bus) agree with `shelter-instruction`, so it never counts a route as `Current` when its roads, plan or transport no longer support it. Start with a failing test on RabbitMQ: publish a route, close one of its segments, and compare both views. Prefer reusing the workflow's read-only evaluation when the board is read, instead of copying its rules. Keep event ordering, deduplication, the coordinator-only access check and the `unverified` count. Measure the extra owner calls per row, and describe them in the contract. Also add the missing access test for the board from checkpoint 11.
