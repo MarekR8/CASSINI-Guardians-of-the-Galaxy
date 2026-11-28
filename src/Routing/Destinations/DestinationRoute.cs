@@ -52,6 +52,8 @@ internal static class DestinationRouteEvaluator
         if (site is not null && travel.StepFree && site.StepFree != true)
             return result with { Reason = "DestinationAccessibilityUnverified" };
 
+        if (transport?.Exit is { } exit && exit != target)
+            return result with { Reason = "TransportDestinationMismatch" };
         var readyAt = transport is not null && travel.At < transport.DepartsFrom ? transport.DepartsFrom : travel.At;
         var departsAt = RoutingQueries.SampleDeparture(readyAt, target!);
         if (transport is not null && departsAt >= transport.DepartsBefore)

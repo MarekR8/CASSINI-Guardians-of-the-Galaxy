@@ -68,6 +68,7 @@ services:
       Demo__Scenario: ${CASSINI_SCENARIO:-sample}
       Sheltering__BaseUrl: http://sheltering:8080
       Management__BaseUrl: http://management:8080
+      Dispatch__BaseUrl: http://dispatch:8080
     depends_on: [situation, sheltering]
     volumes: [routing:/state]
 

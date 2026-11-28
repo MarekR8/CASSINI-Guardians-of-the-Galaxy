@@ -75,6 +75,7 @@ def start_services(port, data_dir, scenario="sample", city_directory=None, shelt
             "AssemblyPoints__StateFile": str(data_dir / "assembly-points.json"),
             "Sheltering__SeedFile": str(fixture),
             "Sheltering__StateFile": str(data_dir / "shelters.json"),
+            "Dispatch__BaseUrl": local_url(port + 4),
         }
         configured_names = {name.casefold() for name in env}
         catalog_mode = next((value for name, value in env.items()

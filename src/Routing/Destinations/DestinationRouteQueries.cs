@@ -29,7 +29,7 @@ internal sealed class DestinationRouteQueries(
         if (recordedRouteId is not null && (recorded is null || recorded.TravelMode != travel.Mode))
             return new("Ineligible", "RecordedRouteUnavailable", destination, travel, snapshot.Revision);
 
-        var transport = ReadTransport(transportId, travel, snapshot);
+        var transport = await ReadTransport(transportId, travel, snapshot, cancellation);
         if (transport is null && (transportId is not null || (travel.RequiresAssistance && expectedEvidenceId is not null)))
             return new("Ineligible", TransportReason(transportId), destination, travel, snapshot.Revision);
 
@@ -56,10 +56,22 @@ internal sealed class DestinationRouteQueries(
         var snapshot = await situation.ReadAsync(cancellation);
         var travel = await ReadTravel(request, snapshot, cancellation);
         var reasons = new List<RouteDecisionReason>();
-        var transport = ReadTransport(transportId, travel, snapshot);
+        TransportWindow? transport = null;
+        var transportReason = TransportReason(transportId);
+        try
+        {
+            transport = await ReadTransport(transportId, travel, snapshot, cancellation);
+        }
+        catch (RoutingException error) when (error.Code == "TransportEvidenceUnavailable")
+        {
+            // A person who does not need the vehicle still gets a safe first leg.
+            transportReason = error.Code;
+            if (!travel.RequiresAssistance)
+                reasons.Add(new(null, error.Code));
+        }
         if (travel.RequiresAssistance && transport is null)
         {
-            var reason = new RouteDecisionReason(null, TransportReason(transportId));
+            var reason = new RouteDecisionReason(null, transportReason);
             return Network.Exits.Contains(travel.Origin)
                 ? new("AlreadyOutsideHazard", "Pending", snapshot.Revision, null, [reason])
                 : new("EscalationRequired", "Pending", snapshot.Revision, null, [reason, new(null, "NoEligibleFirstLeg")]);
@@ -84,7 +96,7 @@ internal sealed class DestinationRouteQueries(
                         var route = await EvaluateNamed(snapshot, travel, reference, recorded: null, transport, cancellation);
                         if (hold.Covers(route))
                             return new("DirectShelter", "Reserved", snapshot.Revision, route, [], reservationId,
-                                transport?.TransportId, transport is null ? null : "synthetic");
+                                transport?.TransportId, transport?.FixtureMode);
                         reasons.Add(new(reference, route.Reason ?? "ReservationRequiresReview"));
                     }
                     else if (assignment is not null)
@@ -164,7 +176,7 @@ internal sealed class DestinationRouteQueries(
             ? new("EscalationRequired", "Pending", snapshot.Revision, null,
                 [.. reasons, new(null, "NoEligibleFirstLeg")])
             : new("ShelterPending", "Pending", snapshot.Revision, selected, reasons.ToArray(),
-                TransportId: transport?.TransportId, FixtureMode: transport is null ? null : "synthetic");
+                TransportId: transport?.TransportId, FixtureMode: transport?.FixtureMode);
     }
 
     private async Task<DestinationRoute> EvaluateNamed(SituationSnapshot snapshot, TravelContext travel,
@@ -196,12 +208,20 @@ internal sealed class DestinationRouteQueries(
                 site, catalogRevision, recorded, transport);
     }
 
-    private TransportWindow? ReadTransport(string? transportId, TravelContext travel, SituationSnapshot snapshot) =>
-        fixtures.TransportWindows.SingleOrDefault(window => window.TransportId == transportId &&
-            window.SituationRevision == snapshot.Revision && travel.Mode == "driving" &&
+    private async Task<TransportWindow?> ReadTransport(string? transportId, TravelContext travel,
+        SituationSnapshot snapshot, CancellationToken cancellation)
+    {
+        if (transportId is null || travel.Mode != "driving")
+            return null;
+        var named = fixtures.TransportWindows.Where(window => window.TransportId == transportId).ToArray();
+        var candidates = named.Length > 0 ? named
+            : await destinations.ReadTransport(transportId, cancellation) is { } confirmed ? [confirmed] : [];
+        return candidates.SingleOrDefault(window =>
+            window.SituationRevision == snapshot.Revision &&
             window.IncidentId == travel.IncidentId && window.Origin == travel.Origin &&
             (!travel.StepFree || window.StepFree) &&
             DestinationEvidenceFixtures.SameCases(window.CaseIds, travel));
+    }
 
     private static string TransportReason(string? transportId) =>
         transportId is null ? "TransportEvidenceMissing" : "TransportWindowUnavailable";

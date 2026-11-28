@@ -169,12 +169,22 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 
 - CI on `472d936` (checkpoint 13): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
 
+## Checkpoint 14 — transport window owned by Dispatch
+
+- New Dispatch contract, described in `contracts/http/dispatch/README.md`: `POST /commands/confirm-transport` and `GET /queries/transport-window?transportId`. The ID is the assignment ID. The operator confirms one vehicle for the whole party, with seats, access, times and an evidence reference. Dispatch checks seats and timing against its route. It checks with Management that the passengers are in the incident, at the pickup node and not evacuated, and with Situation that the route's revision is current.
+- Confirming locks every passenger's request, so no other unit can take them. Cancelling reopens all requests and completion closes them. A replan removes the window and, before pickup, frees the passengers' requests.
+- Routing reads the window when the ID is not in the fixture. It requires the same people, origin, access, current Situation revision and exit (`TransportDestinationMismatch`). If Dispatch is unavailable, a named route returns 503. The first leg escalates for an assisted party; by code review (not tested), others keep a safe first leg. Fixture windows keep their evidence IDs and the `synthetic` label. Windows from Dispatch have no fixture label.
+- Dispatch answers the window query from its own state only, so reading it does not call back into Routing. Assignment versions are not part of the evidence, so progress on the same window does not change its ID.
+- Existing Dispatch fields are unchanged. `transport` and `passengerRequestIds` are optional additions, so older saved state still loads. The launcher (sample, overridable) and the base Compose file set `Dispatch__BaseUrl` for Routing. The Valencia scenario does not use it.
+- `tests/dispatch_transport_integration.py` is a new step in the mandatory `verify` job. It covers refusals, receipts, locked and freed requests, matching in Routing, unchanged evidence after progress, closure, replan and a new confirmation, restart, completion and unavailable Dispatch. All confirmations and people are synthetic.
+- Local, all passed: full build with 0 warnings; the new test, publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping, Dispatch ORS, and the Routing and board tests. `docker compose config` passed for the base, Sheltering and Valencia files. Images, the Dispatch PostgreSQL and notification suites, the RabbitMQ events test and `tests/e2e` were not rerun locally. CI for this checkpoint is recorded below once it finishes.
+- Still open:
+  - Seats and access are the operator's statement; there is no vehicle register to check them.
+  - Partial boarding is not recorded. One progress report covers the whole party.
+  - Any situation change needs a replan and a new confirmation, even if it does not affect the route. This can't be done after pickup, so the window is then gone for later checks.
+  - Dispatch does not check the caller. With sign-in enabled, the Gateway applies its roles.
+  - The dashboard does not show or send the confirmation yet.
+
 ## Next step
 
-Add a transport window owned by Dispatch. Today an assignment covers one request and one person, with no seats or pickup window.
-
-1. Dispatch command `confirm-transport` for an `Acknowledged` assignment. It names the incident, the cases, confirmed seats and step-free access, and `observedAt`, `departsFrom`, `departsBefore`, `arrivesBefore`. Check with Management that the cases are in the incident, at the pickup node and not evacuated. Check the approach and outbound times and the seats (INV-08). Lock the passengers' requests so no other unit can take them, and free them on cancellation. A replan drops the confirmed window.
-2. Dispatch query `transport-window?transportId=`. It returns only an active window whose route is still valid, and fails closed otherwise.
-3. Routing reads this window when the ID is not in the fixture. It also requires the same exit and the current Situation revision. Keep evidence IDs for fixture windows unchanged, and label each window's mode.
-
-Then extend `tests/sample_sheltering_flow.py` to one required-care group with an approved plan, transport, reservation and publication.
+Extend `tests/sample_sheltering_flow.py`, the mandatory default flow, to one required-care group in the same incident state: an approved Grouping plan, a transport window confirmed in Dispatch, one shared shelter reservation with `groupPlanRef` and the Dispatch `transportId`, publication for each person, and then pickup. Do not add a destination fixture to the default run. First check which Grouping evidence matches the flow's Situation revision, and reuse it if it does; otherwise add clearly labelled synthetic evidence. Include one refusal, such as a replan that removes the window and so blocks publication. Keep the existing flow for `case-14`.
