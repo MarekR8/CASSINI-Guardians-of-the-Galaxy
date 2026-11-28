@@ -162,11 +162,11 @@ coordinatorCommands.MapPost("/commands/reconcile-shelter-instruction", (Reconcil
     InstructionWorkflow handler, CancellationToken cancellation) => handler.Reconcile(command, cancellation));
 if (liveBus)
     app.MapGet("/queries/shelter-instruction-board", (string? incidentId, InstructionBoard board, AllocationStore store,
-        OperatorDirectory operators, HttpContext context, CancellationToken cancellation) =>
+        InstructionWorkflow workflow, OperatorDirectory operators, HttpContext context, CancellationToken cancellation) =>
     {
         OperatorDirectory.RequireCaseReader(operators.Authenticate(context), incidentId, OperatorDirectory.Coordinator);
         return board.Read(incidentId, store.Read().State.Assignments.Values
-            .Where(item => item.IncidentId == incidentId).Select(item => item.Ref.Key), cancellation);
+            .Where(item => item.IncidentId == incidentId).Select(item => item.Ref.Key), workflow.Assess, cancellation);
     });
 
 app.Run();
