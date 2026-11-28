@@ -156,6 +156,9 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - With the live bus, a refused service token makes the board's gap read fail, so a route event can reach the dead-letter queue, as in the Routing outage noted in checkpoint 10.
   - The separate settings, Compose and OIDC gaps from checkpoints 8 and 9, the single-incident read token and missing board access test from checkpoint 11, and the event test limit from checkpoint 10 remain.
 
+- CI on `90e323f` (checkpoint 12): all 11 jobs passed in both the `push` and `pull_request` runs, including the images and e2e jobs. PR #37 is open, has no conflicts with `develop` and needs a reviewer's approval.
+- Working rule: record each CI result here as soon as it is known. Commits that only record a CI result are not recorded again.
+
 ## Next step
 
 Connect the approved group plan and Dispatch transport to the same-state reservation chain. First agree the contract: which Dispatch read gives a transport window for the cases, origin, Situation revision and accessibility that `destination-route` now takes from the synthetic `TransportWindow` fixture. Keep the fixture as an explicitly labelled fallback for existing tests, and fail closed when Dispatch is unavailable or the assignment changed. Then extend `tests/sample_sheltering_flow.py` from the separate pending request to one required-care group with an approved plan, transport, reservation and publication.
