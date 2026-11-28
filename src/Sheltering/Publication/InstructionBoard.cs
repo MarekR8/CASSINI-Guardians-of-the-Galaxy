@@ -27,8 +27,11 @@ internal sealed class OwnerInstructionAuthority(AllocationStore store, Func<Rout
 /// <summary>One leg as the committed events report it: the assignment version and the instruction aggregate version.</summary>
 internal sealed record BoardEntry(
     string Key, int AssignmentVersion, string? Status, string? ReservationId, int InstructionVersion, int? RouteVersion,
-    string? RoutedReservationId, int WithdrawnRouteVersion)
+    string? RoutedReservationId, int WithdrawnRouteVersion, bool RouteRead = false)
 {
+    /// <summary>False until a route event or a read from Routing: version 0 alone does not mean "no instruction".</summary>
+    internal bool RouteKnown => RouteRead || InstructionVersion > 0;
+
     internal string State => InstructionStates.Classify(Status, ReservationId, RoutedReservationId, WithdrawnRouteVersion > 0);
 }
 
@@ -41,7 +44,8 @@ internal sealed record RouteEventPayload(RouteEventSubject Subject, int RouteVer
 /// committed facts: events from the owners' outboxes or authoritative owner reads, never a command response.
 /// A duplicate event ID changes nothing; an older subject version is ignored; distinct events at the same version
 /// are applied by route version, so a late withdrawal of version 1 cannot retire version 2. A gap in versions
-/// is filled from the owner instead of guessing.
+/// is filled from the owner instead of guessing. The owners publish independently, so a leg first seen in one owner's
+/// event gets the other owner's facts from an authoritative read.
 /// </summary>
 internal sealed class InstructionBoard(IInstructionAuthority authority) : IEventConsumer
 {
@@ -71,7 +75,7 @@ internal sealed class InstructionBoard(IInstructionAuthority authority) : IEvent
         }
     }
 
-    /// <summary>Lists the board for an incident; legs not yet seen in events are read once from the owners.</summary>
+    /// <summary>Lists the board for an incident; legs without route facts are read once from the owners.</summary>
     internal async Task<object> Read(string? incidentId, IEnumerable<string> keys, CancellationToken cancellation)
     {
         if (!SiteRules.IsId(incidentId))
@@ -79,19 +83,20 @@ internal sealed class InstructionBoard(IInstructionAuthority authority) : IEvent
         await gate.WaitAsync(cancellation);
         try
         {
-            var unverified = 0;
-            foreach (var key in keys.Where(key => !entries.ContainsKey(key)))
+            var unverified = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var key in keys.Where(key => !Entry(key).RouteKnown).ToArray())
             {
                 try
                 {
-                    entries[key] = WithRoute(WithAssignment(Empty(key)), await authority.Route(key, cancellation));
+                    entries[key] = WithRoute(WithAssignment(Entry(key)), await authority.Route(key, cancellation));
                 }
                 catch (SiteCatalogError error) when (error.Status == 503)
                 {
-                    unverified++;
+                    unverified.Add(key);
                 }
             }
-            var rows = entries.Values.Where(entry => entry.Key.StartsWith(incidentId + "/", StringComparison.Ordinal))
+            var rows = entries.Values.Where(entry => !unverified.Contains(entry.Key) &&
+                    entry.Key.StartsWith(incidentId + "/", StringComparison.Ordinal))
                 .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                 .Select(entry => new
                 {
@@ -99,7 +104,7 @@ internal sealed class InstructionBoard(IInstructionAuthority authority) : IEvent
                     entry.RouteVersion, entry.RoutedReservationId, entry.State,
                 }).ToArray();
             var counts = rows.GroupBy(row => row.State).ToDictionary(group => group.Key, group => group.Count());
-            return new { incidentId, entries = rows, counts, unverified };
+            return new { incidentId, entries = rows, counts, unverified = unverified.Count };
         }
         finally
         {
@@ -127,6 +132,8 @@ internal sealed class InstructionBoard(IInstructionAuthority authority) : IEvent
                 if (payload.Subject.Kind != "shelter-assignment")
                     return null;
                 var entry = Entry(payload.Subject.Id);
+                if (entry.AssignmentVersion == 0)
+                    entry = WithAssignment(entry); // Local read: a route without its assignment would look withdrawable.
                 var version = checked((int)message.SubjectVersion);
                 if (version < entry.InstructionVersion)
                     return null;
@@ -158,5 +165,6 @@ internal sealed class InstructionBoard(IInstructionAuthority authority) : IEvent
     {
         InstructionVersion = route.AggregateVersion, RouteVersion = route.Current?.RouteVersion,
         RoutedReservationId = route.Current?.Assignment.ReservationId, WithdrawnRouteVersion = route.LastWithdrawal?.RouteVersion ?? 0,
+        RouteRead = true,
     };
 }
