@@ -26,6 +26,7 @@ internal sealed record InstructionWithdrawal(
     int RouteVersion, string ReasonCode, string? ReservationId, string? CommandId = null);
 
 internal sealed record RouteTransportView(string Status, string? Reason);
+internal sealed record RouteRestrictionsView(string Status, string? Reason);
 
 /// <summary>
 /// Repeats Routing's read-only destination check (SH-W3) and calls Routing's instruction commands for the publication
@@ -39,6 +40,11 @@ internal sealed class RoutingClient(HttpClient client)
     internal Task<RouteInstructionView> GetInstruction(string subjectId, CancellationToken cancellation) =>
         Send<RouteInstructionView>(HttpMethod.Get,
             $"/queries/route-instruction?kind=shelter-assignment&id={Uri.EscapeDataString(subjectId)}", null, cancellation);
+
+    /// <summary>Whether the published route is still free of closures and changes on its own segments.</summary>
+    internal Task<RouteRestrictionsView> GetRestrictions(string subjectId, CancellationToken cancellation) =>
+        Send<RouteRestrictionsView>(HttpMethod.Get,
+            $"/queries/route-restrictions?kind=shelter-assignment&id={Uri.EscapeDataString(subjectId)}", null, cancellation);
 
     /// <summary>Whether the transport behind the published route is still the one it was published with.</summary>
     internal Task<RouteTransportView> GetTransport(string subjectId, CancellationToken cancellation) =>

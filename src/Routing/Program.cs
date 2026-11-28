@@ -166,6 +166,9 @@ if (destinationsEnabled)
     var instructionQueries = app.MapGroup("/queries").AddEndpointFilter(publicationAccess.CheckAsync);
     instructionQueries.MapGet("/route-instruction", (string? kind, string? id, RouteInstructionStore store) =>
         store.Get(new RouteSubject(kind, id)));
+    instructionQueries.MapGet("/route-restrictions", (string? kind, string? id, RouteInstructionStore store,
+        SituationGateway situation, CancellationToken cancellation) =>
+        store.GetRestrictions(new RouteSubject(kind, id), situation, cancellation));
     instructionQueries.MapGet("/route-transport", (string? kind, string? id, RouteInstructionStore store,
         DestinationQueries destinations, CancellationToken cancellation) =>
         store.GetTransport(new RouteSubject(kind, id), destinations, cancellation));
