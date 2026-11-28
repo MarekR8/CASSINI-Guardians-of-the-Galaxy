@@ -5,9 +5,9 @@ using System.Text;
 namespace Cassini.Routing.Publication;
 
 /// <summary>
-/// Service boundary for the instruction commands. With <c>Routing:PublicationTokenSha256</c> (the hex SHA-256 of a
-/// random token), only the service holding that token publishes or withdraws; Sheltering's workflow checks the
-/// coordinator first. Without the setting, the local exercise runs unauthenticated.
+/// Service boundary for shelter instructions and reservations. With <c>Routing:PublicationTokenSha256</c> (the hex SHA-256 of a
+/// random token), only the service holding that token reads, publishes or withdraws an instruction, or uses a
+/// reservation in the first leg; Sheltering checks the person's account first. Without the setting, the local exercise runs unauthenticated.
 /// </summary>
 internal sealed class PublicationAccess
 {
@@ -25,17 +25,16 @@ internal sealed class PublicationAccess
     /// <summary>Endpoint filter that runs before the handler, so a stored receipt needs the credential too.</summary>
     internal ValueTask<object?> CheckAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
-        if (expected is null)
+        if (Allows(context.HttpContext))
             return next(context);
-        if (!AuthenticationHeaderValue.TryParse(context.HttpContext.Request.Headers.Authorization.ToString(), out var header) ||
-            !header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) ||
-            header.Parameter is not { Length: > 0 } token ||
-            !CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(token)), expected))
-        {
-            context.HttpContext.Response.Headers.WWWAuthenticate = "Bearer";
-            throw new RoutingException(401, "ServiceAuthenticationRequired",
-                "Publish and withdraw shelter guidance through Sheltering's workflow.");
-        }
-        return next(context);
+        context.HttpContext.Response.Headers.WWWAuthenticate = "Bearer";
+        throw new RoutingException(401, "ServiceAuthenticationRequired",
+            "Read, publish and withdraw shelter guidance through Sheltering.");
     }
+
+    internal bool Allows(HttpContext context) => expected is null ||
+        (AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization.ToString(), out var header) &&
+         header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) &&
+         header.Parameter is { Length: > 0 } token &&
+         CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(token)), expected));
 }

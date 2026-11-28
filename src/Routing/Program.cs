@@ -152,6 +152,7 @@ app.MapGet("/health/ready", () => Results.Ok(new { service = "routing" }));
 var queries = app.MapGroup("/queries");
 if (destinationsEnabled)
 {
+    var publicationAccess = new PublicationAccess(app.Configuration["Routing:PublicationTokenSha256"]);
     queries.MapGet("/destinations", (string? incidentId, DateTimeOffset? at, DestinationQueries handler,
         CancellationToken cancellation) => handler.GetDestinations(incidentId, at, cancellation));
     queries.MapGet("/destination-route", ([AsParameters] DestinationRouteRequest travel, string? destinationKind,
@@ -159,13 +160,13 @@ if (destinationsEnabled)
         CancellationToken cancellation) =>
         handler.GetRoute(travel, destinationKind, destinationId, recordedRouteId, expectedEvidenceId, transportId, cancellation));
     queries.MapGet("/first-leg", ([AsParameters] DestinationRouteRequest travel, string? reservationId,
-        string? transportId, DestinationRouteQueries handler, CancellationToken cancellation) =>
-        handler.GetFirstLeg(travel, reservationId, transportId, cancellation));
-    queries.MapGet("/route-instruction", (string? kind, string? id, RouteInstructionStore store) =>
+        string? transportId, DestinationRouteQueries handler, HttpContext context, CancellationToken cancellation) =>
+        handler.GetFirstLeg(travel, reservationId, transportId, publicationAccess.Allows(context), cancellation));
+    var instructionQueries = app.MapGroup("/queries").AddEndpointFilter(publicationAccess.CheckAsync);
+    instructionQueries.MapGet("/route-instruction", (string? kind, string? id, RouteInstructionStore store) =>
         store.Get(new RouteSubject(kind, id)));
-    queries.MapGet("/route-outbox", (long? after, RouteInstructionStore store) => new { entries = store.Outbox(after ?? 0) });
-    var publication = app.MapGroup("/commands").AddEndpointFilter(
-        new PublicationAccess(app.Configuration["Routing:PublicationTokenSha256"]).CheckAsync);
+    instructionQueries.MapGet("/route-outbox", (long? after, RouteInstructionStore store) => new { entries = store.Outbox(after ?? 0) });
+    var publication = app.MapGroup("/commands").AddEndpointFilter(publicationAccess.CheckAsync);
     publication.MapPost("/publish-route", (PublishRouteCommand command, RouteInstructionStore store,
         DestinationRouteQueries routes, DestinationQueries destinations, CancellationToken cancellation) =>
         store.Publish(command, routes, destinations, cancellation));
