@@ -166,6 +166,9 @@ if (destinationsEnabled)
     var instructionQueries = app.MapGroup("/queries").AddEndpointFilter(publicationAccess.CheckAsync);
     instructionQueries.MapGet("/route-instruction", (string? kind, string? id, RouteInstructionStore store) =>
         store.Get(new RouteSubject(kind, id)));
+    instructionQueries.MapGet("/route-transport", (string? kind, string? id, RouteInstructionStore store,
+        DestinationQueries destinations, CancellationToken cancellation) =>
+        store.GetTransport(new RouteSubject(kind, id), destinations, cancellation));
     instructionQueries.MapGet("/route-outbox", (long? after, RouteInstructionStore store) => new { entries = store.Outbox(after ?? 0) });
     var publication = app.MapGroup("/commands").AddEndpointFilter(publicationAccess.CheckAsync);
     publication.MapPost("/publish-route", (PublishRouteCommand command, RouteInstructionStore store,

@@ -12,6 +12,14 @@ internal sealed record TransportWindowView(
     DateTimeOffset ObservedAt, string EvidenceRef);
 
 /// <summary>
+/// Tells a finished trip from a lost one. <c>Confirmed</c> and <c>Completed</c> carry the confirmed window, so a reader
+/// can see whether it is still the one it relied on.
+/// </summary>
+internal sealed record TransportStatusView(
+    string TransportId, string Status, string? Reason, string? Exit = null, string[]? CaseIds = null,
+    DateTimeOffset? DepartsFrom = null, DateTimeOffset? DepartsBefore = null, DateTimeOffset? ArrivesBefore = null);
+
+/// <summary>
 /// The transport operator confirms one vehicle for a whole party. Every passenger needs an assistance request at the
 /// pickup node, and confirming locks all of them, so no other unit can take a passenger (INV-08).
 /// </summary>
@@ -29,6 +37,21 @@ internal sealed class TransportHandlers(DispatchStore store, ManagementClient ma
         return Results.Ok(new TransportWindowView(assignment.AssignmentId, transport.IncidentId, request.PickupNode,
             assignment.Route.Exit, transport.CaseIds, assignment.Route.Revision, transport.StepFree, transport.DepartsFrom,
             transport.DepartsBefore, transport.ArrivesBefore, transport.ObservedAt, transport.EvidenceRef));
+    }
+
+    public IResult GetStatus(string? transportId)
+    {
+        var assignment = store.Read().Assignments.FirstOrDefault(item => item.AssignmentId == transportId);
+        if (assignment is null)
+            return DispatchStore.Error("TransportNotFound", "Unknown transport.", 404);
+        if (assignment.State == "Cancelled")
+            return Results.Ok(new TransportStatusView(assignment.AssignmentId, "Lost", "TransportCancelled"));
+        // A replan removes the window. A trip that then completes without a new confirmation stays lost.
+        if (assignment.Transport is not { } transport)
+            return Results.Ok(new TransportStatusView(assignment.AssignmentId, "Lost", "TransportWindowRemoved"));
+        return Results.Ok(new TransportStatusView(assignment.AssignmentId,
+            assignment.State == "Completed" ? "Completed" : "Confirmed", null, assignment.Route.Exit, transport.CaseIds,
+            transport.DepartsFrom, transport.DepartsBefore, transport.ArrivesBefore));
     }
 
     public async Task<IResult> Confirm(ConfirmTransport command, CancellationToken cancellation)

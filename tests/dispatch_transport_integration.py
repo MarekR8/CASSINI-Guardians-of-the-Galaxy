@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sheltering_reservations_integration import AT, CLEAR_BY, INCIDENT, Client
 from offline_demo import ARTIFACTS, build, start_services
+import sample_sheltering_flow
 
 PARTY = ["case-15", "case-16"]
 GROUP = "transport-pair"
@@ -25,6 +26,11 @@ def view(client):
 
 def window(client, transport_id, expected=200, code=None):
     return client.query("dispatch/queries/transport-window", {"transportId": transport_id}, expected, code)
+
+
+def transport_status(client, transport_id):
+    view = client.query("dispatch/queries/transport-status", {"transportId": transport_id})
+    return view["status"], view["reason"]
 
 
 def progress(client, assignment, step):
@@ -70,6 +76,8 @@ def booking(client):
     confirm(client, confirmation(assigned, "too-early"), 409, "TransportNotAcknowledged")
     acknowledged = progress(client, assigned, "acknowledge")
     window(client, acknowledged["assignmentId"], 404, "TransportWindowNotFound")
+    assert transport_status(client, acknowledged["assignmentId"]) == ("Lost", "TransportWindowRemoved")
+    client.query("dispatch/queries/transport-status", {"transportId": "assignment-99"}, 404, "TransportNotFound")
 
     for name, changes, status, code in (
             ("no-evidence", {"evidenceRef": ""}, 400, "InvalidTransport"),
@@ -97,6 +105,7 @@ def booking(client):
     progress(client, first, "cancel")
     assert {case["state"] for name, case in view(client)[0].items() if name in PARTY} == {"Open"}
     window(client, first["assignmentId"], 404, "TransportWindowNotFound")
+    assert transport_status(client, first["assignmentId"]) == ("Lost", "TransportCancelled")
     second = progress(client, assign(client, "unit-4", "exit-east"), "acknowledge")
     return confirm(client, confirmation(second, "confirm-second"))
 
@@ -106,6 +115,7 @@ def routing_evidence(client, confirmed):
     current = window(client, transport_id)
     assert (current["caseIds"], current["exit"], current["origin"], current["situationRevision"]) == (
         PARTY, "exit-east", "pickup", 0), current
+    assert transport_status(client, transport_id) == ("Confirmed", None)
 
     east = route(client, "exit", "exit-east", transport_id)
     assert east["status"] == "Eligible" and east["evidence"]["transportId"] == transport_id, east
@@ -159,6 +169,7 @@ def after_restart(client, confirmed, north):
     requests = view(client)[0]
     assert {requests[case_id]["state"] for case_id in PARTY} == {"Completed"}, requests
     window(client, transport_id, 404, "TransportWindowNotFound")
+    assert transport_status(client, transport_id) == ("Completed", None)
 
 
 def dispatch_unavailable(client):
@@ -167,6 +178,17 @@ def dispatch_unavailable(client):
     leg = client.query("routing/queries/first-leg", travel("assignment-2", at="2026-11-27T19:30:00Z"))
     assert leg["status"] == "EscalationRequired" and leg["route"] is None, leg
     assert leg["reasons"][0]["code"] == "TransportEvidenceUnavailable", leg
+
+
+def published_route_unverified(client):
+    """Without Dispatch a published route with transport is unknown. A route without transport is not affected."""
+    ref = {"incidentId": INCIDENT, "legId": "leg-shelter"}
+    for case_id in PARTY:
+        view = client.query("sheltering/queries/shelter-instruction", {**ref, "caseId": case_id})
+        assert (view["state"], view["reason"]) == ("PublicationUnknown", "RoutingUnavailable"), view
+        assert view["instruction"]["current"] is not None, view
+    other = client.query("sheltering/queries/shelter-instruction", {**ref, "caseId": "case-14"})
+    assert other["state"] != "PublicationUnknown", other
 
 
 def main():
@@ -189,6 +211,15 @@ def main():
         try:
             with start_services(args.port, Path(directory), **options) as base:
                 dispatch_unavailable(Client(base))
+        finally:
+            del os.environ["Dispatch__BaseUrl"]
+    with TemporaryDirectory(prefix="dispatch-published-", dir=ARTIFACTS) as directory:
+        with start_services(args.port, Path(directory), **options) as base:
+            sample_sheltering_flow.exercise(base)
+        os.environ["Dispatch__BaseUrl"] = "http://127.0.0.1:1"
+        try:
+            with start_services(args.port, Path(directory), **options) as base:
+                published_route_unverified(Client(base))
         finally:
             del os.environ["Dispatch__BaseUrl"]
     print("Dispatch transport passed: one confirmed vehicle for a required-care pair, locked and freed requests, capacity "

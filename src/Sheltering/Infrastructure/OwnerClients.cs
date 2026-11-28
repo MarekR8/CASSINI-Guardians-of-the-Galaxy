@@ -25,6 +25,8 @@ internal sealed record InstructionAssignment(int AssignmentVersion, string Reser
 internal sealed record InstructionWithdrawal(
     int RouteVersion, string ReasonCode, string? ReservationId, string? CommandId = null);
 
+internal sealed record RouteTransportView(string Status, string? Reason);
+
 /// <summary>
 /// Repeats Routing's read-only destination check (SH-W3) and calls Routing's instruction commands for the publication
 /// workflow (SH-T06). A Routing rejection keeps its status and code, except a refused service credential, which is
@@ -35,16 +37,21 @@ internal sealed class RoutingClient(HttpClient client)
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     internal Task<RouteInstructionView> GetInstruction(string subjectId, CancellationToken cancellation) =>
-        Send(HttpMethod.Get, $"/queries/route-instruction?kind=shelter-assignment&id={Uri.EscapeDataString(subjectId)}",
-            null, cancellation);
+        Send<RouteInstructionView>(HttpMethod.Get,
+            $"/queries/route-instruction?kind=shelter-assignment&id={Uri.EscapeDataString(subjectId)}", null, cancellation);
+
+    /// <summary>Whether the transport behind the published route is still the one it was published with.</summary>
+    internal Task<RouteTransportView> GetTransport(string subjectId, CancellationToken cancellation) =>
+        Send<RouteTransportView>(HttpMethod.Get,
+            $"/queries/route-transport?kind=shelter-assignment&id={Uri.EscapeDataString(subjectId)}", null, cancellation);
 
     internal Task<RouteInstructionView> Publish(object command, CancellationToken cancellation) =>
-        Send(HttpMethod.Post, "/commands/publish-route", command, cancellation);
+        Send<RouteInstructionView>(HttpMethod.Post, "/commands/publish-route", command, cancellation);
 
     internal Task<RouteInstructionView> Withdraw(object command, CancellationToken cancellation) =>
-        Send(HttpMethod.Post, "/commands/withdraw-route", command, cancellation);
+        Send<RouteInstructionView>(HttpMethod.Post, "/commands/withdraw-route", command, cancellation);
 
-    private async Task<RouteInstructionView> Send(HttpMethod method, string path, object? body, CancellationToken cancellation)
+    private async Task<T> Send<T>(HttpMethod method, string path, object? body, CancellationToken cancellation) where T : class
     {
         try
         {
@@ -64,7 +71,7 @@ internal sealed class RoutingClient(HttpClient client)
             }
             if (!response.IsSuccessStatusCode)
                 throw Unavailable();
-            return await response.Content.ReadFromJsonAsync<RouteInstructionView>(Json, cancellation) ?? throw Unavailable();
+            return await response.Content.ReadFromJsonAsync<T>(Json, cancellation) ?? throw Unavailable();
         }
         catch (Exception error) when (error is HttpRequestException or JsonException ||
             error is OperationCanceledException && !cancellation.IsCancellationRequested)

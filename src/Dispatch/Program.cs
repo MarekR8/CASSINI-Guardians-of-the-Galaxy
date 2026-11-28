@@ -84,6 +84,7 @@ queries.MapGet("/assignments", (DispatchQueries handler, CancellationToken cance
 queries.MapGet("/unit-candidates", (string? requestId, UnitRanking ranking, CancellationToken cancellation) =>
     ranking.GetCandidates(requestId, cancellation));
 queries.MapGet("/transport-window", (string? transportId, TransportHandlers handler) => handler.GetWindow(transportId));
+queries.MapGet("/transport-status", (string? transportId, TransportHandlers handler) => handler.GetStatus(transportId));
 
 var commands = app.MapGroup("/commands");
 commands.MapPost("/confirm-transport", (ConfirmTransport command, TransportHandlers handler,

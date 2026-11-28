@@ -28,7 +28,11 @@ internal sealed record DestinationRoute(
     string Status, string? Reason, DestinationRef Destination, TravelContext Travel, long SituationRevision,
     int? SiteCatalogRevision = null, int? SiteVersion = null, string? AvailabilityReason = null,
     string[]? Nodes = null, string[]? Segments = null, DateTimeOffset? DepartsAt = null,
-    DateTimeOffset? ClearsHazardAt = null, ArrivalWindow? ArrivalWindow = null, DestinationRouteEvidence? Evidence = null);
+    DateTimeOffset? ClearsHazardAt = null, ArrivalWindow? ArrivalWindow = null, DestinationRouteEvidence? Evidence = null)
+{
+    /// <summary>The window behind an eligible route. Internal, so responses do not change.</summary>
+    internal TransportWindow? Transport { get; init; }
+}
 
 internal sealed record DestinationSite(
     string? PointId, string? ShelterId, string? IncidentId, SitePlace? Place, bool? StepFree,
@@ -134,7 +138,8 @@ internal static class DestinationRouteEvaluator
             Status = "Eligible", AvailabilityReason = ShelterAvailability(site, travel.StepFree),
             Nodes = path.Nodes, Segments = path.Segments, DepartsAt = departsAt, ClearsHazardAt = clearsAt,
             ArrivalWindow = arrival, Evidence = new(evidenceId, snapshot.Revision, catalogRevision, site?.Version,
-                source, mode, observedAt, validUntil, site?.Evidence, recorded?.RouteId, transport?.TransportId)
+                source, mode, observedAt, validUntil, site?.Evidence, recorded?.RouteId, transport?.TransportId),
+            Transport = transport
         };
     }
 
