@@ -15,6 +15,8 @@ internal sealed record ReconcileShelterInstructionCommand(
 /// <summary>SH-W5 instruction state: the Sheltering assignment next to the Routing instruction for the same leg.</summary>
 internal sealed record ShelterInstruction(string State, string? Reason, ShelterAssignment Assignment, RouteInstructionView? Instruction);
 
+internal sealed record InstructionAssessment(string State, string? Reason);
+
 internal static class InstructionStates
 {
     internal const string NoInstruction = "NoInstruction";
@@ -51,6 +53,22 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
             OperatorDirectory.ShelterOperator);
         var assignment = Find(Ref(incidentId, caseId, legId));
         OperatorDirectory.RequireCase(caller, assignment.Reservation?.ShelterId);
+        return await Read(assignment, cancellation);
+    }
+
+    /// <summary>
+    /// The same read-only evaluation for one leg of the board, whose endpoint has already checked the coordinator.
+    /// </summary>
+    internal async Task<InstructionAssessment> Assess(string key, CancellationToken cancellation)
+    {
+        if (store.Read().State.Assignments.GetValueOrDefault(key) is not { } assignment)
+            return new(InstructionStates.PublicationUnknown, "AssignmentNotFound");
+        var view = await Read(assignment, cancellation);
+        return new(view.State, view.Reason);
+    }
+
+    private async Task<ShelterInstruction> Read(ShelterAssignment assignment, CancellationToken cancellation)
+    {
         try
         {
             return await Evaluate(assignment, await routing.GetInstruction(assignment.Ref.Key, cancellation), cancellation);

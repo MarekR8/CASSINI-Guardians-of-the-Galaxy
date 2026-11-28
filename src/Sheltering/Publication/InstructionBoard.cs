@@ -45,10 +45,12 @@ internal sealed record RouteEventPayload(RouteEventSubject Subject, int RouteVer
 /// A duplicate event ID changes nothing; an older subject version is ignored; distinct events at the same version
 /// are applied by route version, so a late withdrawal of version 1 cannot retire version 2. A gap in versions
 /// is filled from the owner instead of guessing. The owners publish independently, so a leg first seen in one owner's
-/// event gets the other owner's facts from an authoritative read.
+/// event gets the other owner's facts from an authoritative read. Closures, plans and transport do not change these
+/// events, so a row that reads as <c>Current</c> is assessed again with the rules of <c>shelter-instruction</c>.
 /// </summary>
 internal sealed class InstructionBoard(IInstructionAuthority authority) : IEventConsumer
 {
+    private const int MaxAssessments = 8;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly Dictionary<string, BoardEntry> entries = new(StringComparer.Ordinal);
     private readonly HashSet<string> seen = new(StringComparer.Ordinal);
@@ -75,11 +77,36 @@ internal sealed class InstructionBoard(IInstructionAuthority authority) : IEvent
         }
     }
 
-    /// <summary>Lists the board for an incident; legs without route facts are read once from the owners.</summary>
-    internal async Task<object> Read(string? incidentId, IEnumerable<string> keys, CancellationToken cancellation)
+    /// <summary>
+    /// Lists the board for an incident; legs without route facts are read once from the owners. Rows that read as
+    /// <c>Current</c> then take their state from <paramref name="assess"/>. This runs without the lock, so a slow owner
+    /// does not delay events, and it never changes the stored facts.
+    /// </summary>
+    internal async Task<object> Read(string? incidentId, IEnumerable<string> keys,
+        Func<string, CancellationToken, Task<InstructionAssessment>> assess, CancellationToken cancellation)
     {
         if (!SiteRules.IsId(incidentId))
             throw new SiteCatalogError(400, "InvalidIncident", "Specify a valid incidentId.");
+        var (facts, unverified) = await ReadFacts(incidentId!, keys, cancellation);
+
+        var assessments = new InstructionAssessment[facts.Length];
+        await Parallel.ForAsync(0, facts.Length,
+            new ParallelOptions { MaxDegreeOfParallelism = MaxAssessments, CancellationToken = cancellation },
+            async (index, token) => assessments[index] = facts[index].State == InstructionStates.Current
+                ? await assess(facts[index].Key, token) : new(facts[index].State, null));
+
+        var rows = facts.Zip(assessments, (entry, assessment) => new
+        {
+            entry.Key, entry.AssignmentVersion, entry.Status, entry.ReservationId, entry.InstructionVersion,
+            entry.RouteVersion, entry.RoutedReservationId, assessment.State, assessment.Reason,
+        }).ToArray();
+        var counts = rows.GroupBy(row => row.State).ToDictionary(group => group.Key, group => group.Count());
+        return new { incidentId, entries = rows, counts, unverified };
+    }
+
+    private async Task<(BoardEntry[] Facts, int Unverified)> ReadFacts(string incidentId, IEnumerable<string> keys,
+        CancellationToken cancellation)
+    {
         await gate.WaitAsync(cancellation);
         try
         {
@@ -95,16 +122,9 @@ internal sealed class InstructionBoard(IInstructionAuthority authority) : IEvent
                     unverified.Add(key);
                 }
             }
-            var rows = entries.Values.Where(entry => !unverified.Contains(entry.Key) &&
+            return (entries.Values.Where(entry => !unverified.Contains(entry.Key) &&
                     entry.Key.StartsWith(incidentId + "/", StringComparison.Ordinal))
-                .OrderBy(entry => entry.Key, StringComparer.Ordinal)
-                .Select(entry => new
-                {
-                    entry.Key, entry.AssignmentVersion, entry.Status, entry.ReservationId, entry.InstructionVersion,
-                    entry.RouteVersion, entry.RoutedReservationId, entry.State,
-                }).ToArray();
-            var counts = rows.GroupBy(row => row.State).ToDictionary(group => group.Key, group => group.Count());
-            return new { incidentId, entries = rows, counts, unverified = unverified.Count };
+                .OrderBy(entry => entry.Key, StringComparer.Ordinal).ToArray(), unverified.Count);
         }
         finally
         {
