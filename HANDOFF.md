@@ -167,6 +167,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - Local, all passed: full build with 0 warnings; publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping and the board tests. RabbitMQ, PostgreSQL, Docker images and `tests/e2e` were not rerun locally. CI for this checkpoint is recorded below once it finishes.
 - Still open: a plan flagged after publication does not withdraw a route that is already `Current`. It needs an explicit coordinator decision or an event-driven withdrawal. A transport window still comes only from the synthetic fixture.
 
+- CI on `472d936` (checkpoint 13): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Add a transport window owned by Dispatch. Today an assignment covers one request and one person, with no seats or pickup window.
