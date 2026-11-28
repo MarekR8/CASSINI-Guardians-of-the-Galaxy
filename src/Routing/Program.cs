@@ -164,7 +164,8 @@ if (destinationsEnabled)
     queries.MapGet("/route-instruction", (string? kind, string? id, RouteInstructionStore store) =>
         store.Get(new RouteSubject(kind, id)));
     queries.MapGet("/route-outbox", (long? after, RouteInstructionStore store) => new { entries = store.Outbox(after ?? 0) });
-    var publication = app.MapGroup("/commands");
+    var publication = app.MapGroup("/commands").AddEndpointFilter(
+        new PublicationAccess(app.Configuration["Routing:PublicationTokenSha256"]).CheckAsync);
     publication.MapPost("/publish-route", (PublishRouteCommand command, RouteInstructionStore store,
         DestinationRouteQueries routes, DestinationQueries destinations, CancellationToken cancellation) =>
         store.Publish(command, routes, destinations, cancellation));

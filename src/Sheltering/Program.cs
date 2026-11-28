@@ -75,6 +75,8 @@ builder.Services.AddHttpClient<RoutingClient>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Routing:BaseUrl"] ?? "http://127.0.0.1:5083");
     client.Timeout = TimeSpan.FromSeconds(5);
+    if (builder.Configuration["Routing:PublicationToken"] is { Length: > 0 } token)
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 }).ConfigurePrimaryHttpMessageHandler(LocalHandler);
 builder.Services.AddHttpClient<GroupingClient>(client =>
 {

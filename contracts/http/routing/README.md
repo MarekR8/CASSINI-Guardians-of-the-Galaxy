@@ -32,8 +32,11 @@ Routing owns the guidance issued for a shelter assignment. The subject is `kind=
 
 Every write stores a receipt. The same `commandId` returns the original instruction; changed inputs return `409 CommandConflict`. A failure commits nothing.
 
+With `Routing__PublicationTokenSha256` (the hex SHA-256 of a random token) on Routing, both commands require that token as `Authorization: Bearer <token>`. The check runs before the receipt lookup. Sheltering sends the token from `Routing__PublicationToken`, after it has checked the coordinator. Set both values together and keep them outside Git. An invalid hash stops Routing at startup. Without the hash, the commands stay open for the local exercise, even if Sheltering requires operator accounts. The instruction and outbox queries do not check the token.
+
 | Code | Status | Meaning |
 | --- | --- | --- |
+| `ServiceAuthenticationRequired` | 401 | The publication token is configured and the request does not carry it. |
 | `VersionConflict` | 409 | The expected aggregate version is stale. Read the instruction again. |
 | `StaleRouteVersion` | 409 | The withdrawal names a route version that is no longer current. A late withdrawal of version 1 cannot retire version 2. |
 | `ReservationChanged` | 409 | The referenced assignment or its hold is missing, changed or already consumed. |

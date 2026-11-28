@@ -88,6 +88,11 @@ def start_services(port, data_dir, scenario="sample", city_directory=None, shelt
         # Stage B reception accounts (SH-T05): on with the hold fixture unless set explicitly.
         if shelter_holds if shelter_operators is None else shelter_operators:
             env["Sheltering__OperatorsFile"] = str(exercise_operators(data_dir))
+            # Only Sheltering may publish through Routing in this mode. The token is random for every start.
+            token = secrets.token_urlsafe(24)
+            publication = {"Routing__PublicationToken": token,
+                           "Routing__PublicationTokenSha256": hashlib.sha256(token.encode()).hexdigest()}
+            env.update({name: value for name, value in publication.items() if name.casefold() not in configured_names})
     children = []
     try:
         for directory, assembly, offset in services:

@@ -126,6 +126,8 @@ When `Sheltering:OperatorsFile` is set, the reception commands and queries, the 
 
 A coordinator command is refused when any incident it refers to, including each person in a batch and the `groupPlanRef`, is outside the account. The check runs before the receipt lookup, so a retry needs the same authority. Allocation and instruction queries do not check these accounts yet. `configure-shelter` uses `SiteCatalog:AccessMode` instead.
 
+Set Routing's publication credential together with the accounts (see the [Routing contract](../routing/README.md#shelter-instruction-publication-sh-t06)). Without it, a direct call to Routing bypasses the coordinator check. If Routing refuses Sheltering's credential, `reconcile-shelter-instruction` returns `503 RoutingAccessDenied` and nothing is published or withdrawn.
+
 Admissions and departures record the reporting `operatorId`.
 
 A person moves between shelters as two legs. The person is admitted at the new shelter on the next leg, for example `leg-transfer`, while still present at the first. The admission result and the event then carry `transferFrom` and `transferFromShelterId`. The first shelter keeps its occupied places. Its view lists the stay's `onwardAdmission` and counts it under `transferredAwaitingDeparture` until that shelter confirms the departure. A person present at a shelter cannot be admitted there again on another leg (`409 AlreadyPresent`).
