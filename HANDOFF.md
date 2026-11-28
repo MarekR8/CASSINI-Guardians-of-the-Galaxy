@@ -203,6 +203,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - The pair's flow ends before shelter admission. `case-14` covers admission and departure.
   - Already published routes stay `Current` when the plan is flagged or the transport window is removed.
 
+- CI on `34d0798` (checkpoint 15): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Handle routes that are already published when their evidence is lost. For a `Current` instruction whose group plan is under review, or whose Dispatch window was removed, decide and document a visible state. A reservation must not be shown as valid guidance. Start with a failing test: in the pair flow, `case-15` stays `Current` after the replan. Keep queries read-only, use the existing coordinator withdrawal, and never block a safe first leg. If this needs a new instruction state, update the contract, examples, board and panel in the same checkpoint.
