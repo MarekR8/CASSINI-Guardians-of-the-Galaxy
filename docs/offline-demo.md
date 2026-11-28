@@ -117,6 +117,26 @@ docker compose -p cassini-sheltering up -d --no-build --pull never --wait
 
 Ustaw `CASSINI_PORT` na wolny port, gdy zwykłe demo już działa na 5080. Test katalogów uruchom przez `python scripts/offline_demo.py --sheltering --test --port 5480`. Dotychczasowa nakładka `compose.sheltering.yaml` pozostaje zgodna ze starszymi poleceniami. Nakładka `compose.valencia.yaml` wyłącza katalog Kłodzka, którego nie można traktować jako danych Walencji.
 
+#### Konta i tokeny w Compose
+
+Nakładka `compose.protected.yaml` włącza konta operatorów i tokeny usług w scenariuszu `sample`. Domyślne demo jej nie używa. Po zbudowaniu obrazów wygeneruj syntetyczne konta i losowe tokeny w nowym katalogu poza repozytorium:
+
+```sh
+python scripts/protected_config.py ../cassini-protected
+docker compose -p cassini-protected --env-file ../cassini-protected/protected.env -f compose.yaml -f compose.protected.yaml up -d --no-build --pull never --wait
+```
+
+- `operators.json` zawiera tylko skróty tokenów i jest montowany w Sheltering tylko do odczytu.
+- `operator-tokens.json` zawiera tokeny dla operatorów, a `protected.env` ustawienia usług. **Oba pliki są tajne.** Na Linuksie skrypt ogranicza dostęp do nich do właściciela, a na Windows obowiązują uprawnienia katalogu.
+- Skrypt nie wypisuje tokenów, nie używa istniejącego katalogu i nie zapisuje niczego w repozytorium poza ignorowanym `artifacts/`.
+- `--env-file` zastępuje domyślny `.env`. Jeśli używasz też `.env`, podaj najpierw `--env-file .env`, a potem drugi plik.
+- Gdy wartość jest pusta, Compose przerywa start. Bez pliku kont Sheltering nie działa, a `up --wait` kończy się błędem. **Zawsze używaj `--wait`**: Docker Desktop na Windows może utworzyć pusty katalog w miejscu brakującego pliku, a samo `up` może wtedy nie zgłosić błędu. Usuń taki katalog przed ponownym uruchomieniem. Błędny plik kont zatrzymuje Sheltering, a skrót w złym formacie zatrzymuje Routing. Jeśli token i skrót do siebie nie pasują, usługi się uruchomią, ale odczyty stanu trasy pokażą `PublicationUnknown`, a próby publikacji i wycofania zwrócą `503 RoutingAccessDenied`.
+- Aby zmienić tokeny, wygeneruj nowy katalog i uruchom polecenie Compose ponownie z jego `protected.env`. Stare tokeny przestaną działać.
+- Użytkownik z dostępem do Dockera może odczytać tokeny ze zmiennych kontenerów. To konta ćwiczeniowe, a nie system zarządzania tożsamością.
+- Nakładka chroni przydziały, przyjęcia, instrukcje i publikację tras. Nie włącza kont Grouping ani logowania w Gateway. Odczyty Management i Dispatch pozostają otwarte. `configure-shelter` w `sample` nadal działa w trybie `demo`.
+
+Nakładkę sprawdza `python tests/compose_protected.py` na zbudowanych obrazach. Ten test jest też częścią `python tests/sheltering_rehearsal.py --images-only`.
+
 #### Panel „Schronienia i przydziały” (SH-T07)
 
 Przy `--sheltering` pod katalogiem pojawia się karta **Schronienia i przydziały**. Pokazuje:

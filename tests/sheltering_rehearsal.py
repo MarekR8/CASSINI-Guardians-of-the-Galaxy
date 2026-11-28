@@ -10,8 +10,8 @@ artifacts/sheltering-rehearsal.json.
 
 The image path never builds or pulls (`--no-build --pull never`) and starts from empty volumes. It runs the sample
 regression and integrated shelter journey on base compose.yaml, then the legacy overlay catalog exercise, including
-a restart. It also checks that a service on the internal `operations` network cannot reach the internet. Build the
-images first:
+a restart. It also checks that a service on the internal `operations` network cannot reach the internet, and runs the
+protected overlay (compose.protected.yaml). Build the images first:
     docker compose build
 """
 
@@ -132,6 +132,8 @@ def images(port):
             stack.restart("situation", "sheltering")
             steps.append(run("images:sheltering_integration.py --after-restart",
                              [PYTHON, "tests/sheltering_integration.py", stack.url, "--after-restart"]))
+        # Starts its own stack with the optional accounts and service tokens.
+        steps.append(run("images:compose_protected.py", [PYTHON, "tests/compose_protected.py", "--port", str(port)]))
     except (RuntimeError, AssertionError, OSError) as error:
         steps.append({"suite": "images:compose", "passed": False, "summary": str(error).splitlines()[-20:]})
         print("FAIL images:compose\n    " + str(error)[-2000:], flush=True)
