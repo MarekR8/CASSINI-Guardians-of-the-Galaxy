@@ -55,10 +55,40 @@ internal sealed record PublishedTransport(
 /// </summary>
 internal sealed record RouteTransport(string Status, string? Reason = null, string? TransportId = null);
 
+/// <summary>
+/// The published route against the current closures (INV-01). <c>Conflict</c>: one of its segments is closed, or has
+/// changed since publication. <c>Unverified</c>: this cannot be decided. <c>NotTracked</c>: nothing is published.
+/// Every segment counts. Routing has no confirmed evidence of which ones a person has already passed.
+/// </summary>
+internal sealed record RouteRestrictions(string Status, string? Reason, string[] Segments, long SituationRevision)
+{
+    internal static RouteRestrictions Check(string[]? segments, long publishedRevision, SituationSnapshot snapshot)
+    {
+        RouteRestrictions Result(string status, string? reason = null, string[]? affected = null) =>
+            new(status, reason, affected ?? [], snapshot.Revision);
+
+        if (segments is null)
+            return Result("Unverified", "RouteSegmentsUnknown");
+        var closed = segments.Where(snapshot.ClosedSegments.Contains).ToArray();
+        if (closed.Length > 0)
+            return Result("Conflict", "RouteSegmentClosed", closed);
+        if (snapshot.Revision < publishedRevision)
+            return Result("Unverified", "SituationRevisionUnavailable");
+        if (snapshot.Revision == publishedRevision)
+            return Result("Valid");
+        if (snapshot.SegmentRevisions is not { } revisions)
+            return Result("Unverified", "SituationHistoryUnavailable");
+        // A segment that was closed and opened again was not continuously available to the people using the route.
+        var changed = segments.Where(segment => revisions.GetValueOrDefault(segment) > publishedRevision).ToArray();
+        return changed.Length > 0 ? Result("Conflict", "RouteSegmentChanged", changed) : Result("Valid");
+    }
+}
+
 internal sealed record CurrentRoute(
     int RouteVersion, string EvidenceId, DestinationRef Destination, ShelterAssignmentRef Assignment, long SituationRevision,
     ArrivalWindow ArrivalWindow, DateTimeOffset ValidUntil, DateTimeOffset PublishedAt, string CommandId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PublishedTransport? Transport = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PublishedTransport? Transport = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Segments = null);
 
 internal sealed record RouteWithdrawal(
     int RouteVersion, string ReasonCode, string? EvidenceRef, string? ReservationId, DateTimeOffset WithdrawnAt, string CommandId);
@@ -122,6 +152,16 @@ internal sealed class RouteInstructionStore(CatalogStore<RouteInstruction> store
             : new("Lost", "TransportWindowChanged", published.TransportId);
     }
 
+    /// <summary>Compares the current route with the current closures. This never changes the instruction.</summary>
+    internal async Task<RouteRestrictions> GetRestrictions(RouteSubject? subject, SituationGateway situation,
+        CancellationToken cancellation)
+    {
+        var current = Get(subject).Current;
+        var snapshot = await situation.ReadAsync(cancellation);
+        return current is null ? new("NotTracked", null, [], snapshot.Revision)
+            : RouteRestrictions.Check(current.Segments, current.SituationRevision, snapshot);
+    }
+
     internal InstructionOutboxEntry[] Outbox(long after) =>
         Read().Journal.Outbox.Where(entry => entry.Sequence > after).ToArray();
 
@@ -161,7 +201,7 @@ internal sealed class RouteInstructionStore(CatalogStore<RouteInstruction> store
         {
             var route = new CurrentRoute(current.LastRouteVersion + 1, evidenceId, checkedRoute.Destination, assignment,
                 checkedRoute.SituationRevision, arrival, validUntil, now, command.CommandId!,
-                PublishedTransport.From(checkedRoute.Transport));
+                PublishedTransport.From(checkedRoute.Transport), checkedRoute.Segments);
             var events = new List<IntegrationEvent>();
             var withdrawal = current.LastWithdrawal;
             if (current.Current is { } superseded)

@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Json;
 using Cassini.Routing;
+using Cassini.Routing.Publication;
 
 EvacuationFixtureTests.Run();
 EvacuationInputTests.Run();
 HazardForecastTests.Run();
+
+PublishedRouteRestrictions();
 
 var handler = new SituationStub();
 using var http = new HttpClient(handler) { BaseAddress = new Uri("http://situation.test/") };
@@ -78,6 +81,35 @@ finally
 
 static Task<Distribution> DistributionAsync(RoutingQueries queries) =>
     queries.DistributionAsync("walk-start", null, null, null, false, default);
+
+static void PublishedRouteRestrictions()
+{
+    string[] route = ["east-link", "bridge-2"];
+    (string, string?) Assess(string[]? segments, long revision, string[] closed, Dictionary<string, long>? history)
+    {
+        var result = RouteRestrictions.Check(segments, 2, new SituationSnapshot(revision, 0, closed, history));
+        return (result.Status, result.Reason);
+    }
+
+    Check(Assess(route, 2, [], null) == ("Valid", null), "The publication revision needs no history.");
+    Check(Assess(route, 3, ["north-link"], new() { ["north-link"] = 3 }) == ("Valid", null),
+        "A closure elsewhere does not affect a published route.");
+    Check(Assess(route, 3, ["bridge-2"], null) == ("Conflict", "RouteSegmentClosed"),
+        "A closed segment is a conflict even without history.");
+    Check(Assess(route, 1, ["bridge-2"], null) == ("Conflict", "RouteSegmentClosed"),
+        "A known closure is reported even for an older snapshot.");
+    Check(Assess(route, 4, [], new() { ["bridge-2"] = 4 }) == ("Conflict", "RouteSegmentChanged"),
+        "A reopened segment still needs a review.");
+    Check(Assess(route, 4, [], new() { ["bridge-2"] = 2 }) == ("Valid", null),
+        "A change before publication was already considered.");
+    Check(Assess(route, 3, [], null) == ("Unverified", "SituationHistoryUnavailable"),
+        "Missing history is not proof that nothing changed.");
+    Check(Assess(route, 1, [], []) == ("Unverified", "SituationRevisionUnavailable"),
+        "An older snapshot cannot confirm a newer route.");
+    Check(Assess(null, 2, [], []) == ("Unverified", "RouteSegmentsUnknown"),
+        "A route stored without segments is not verified.");
+    Check(Assess([], 3, ["bridge-2"], []) == ("Valid", null), "A route without road segments has nothing to close.");
+}
 
 static void Check(bool condition, string description)
 {

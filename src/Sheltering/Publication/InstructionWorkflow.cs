@@ -20,7 +20,7 @@ internal static class InstructionStates
     internal const string NoInstruction = "NoInstruction";
     internal const string PendingPublication = "PendingPublication";
     internal const string Current = "Current";
-    // Still published for this hold, but its group plan or transport no longer supports it. Never shown as current.
+    // Still published for this hold, but its roads, group plan or transport no longer support it. Never shown as current.
     internal const string ReviewRequired = "ReviewRequired";
     internal const string WithdrawalPending = "WithdrawalPending";
     internal const string Withdrawn = "Withdrawn";
@@ -128,9 +128,9 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
     }
 
     /// <summary>
-    /// Adds the current group plan and transport to the owners' facts. A published route needs review when its plan was
-    /// flagged, replaced or removed, or when its transport was lost or changed. If either cannot be read, the state is
-    /// unknown. A known loss is reported first. This only reads. The coordinator withdraws.
+    /// Adds the current closures, group plan and transport to the owners' facts. A published route needs review when a
+    /// segment was closed or changed or cannot be verified, when its plan was flagged, replaced or removed, or when its
+    /// transport was lost or changed. If an owner cannot be read, the state is unknown. A known loss is reported first. This only reads. The coordinator withdraws.
     /// </summary>
     private async Task<ShelterInstruction> Evaluate(ShelterAssignment assignment, RouteInstructionView instruction,
         CancellationToken cancellation)
@@ -140,7 +140,8 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
             return view;
 
         string? unknown = null;
-        foreach (var check in new Func<ShelterAssignment, CancellationToken, Task<string?>>[] { PlanProblem, TransportProblem })
+        foreach (var check in new Func<ShelterAssignment, CancellationToken, Task<string?>>[]
+            { RoadProblem, PlanProblem, TransportProblem })
         {
             try
             {
@@ -153,6 +154,21 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
             }
         }
         return unknown is null ? view : view with { State = InstructionStates.PublicationUnknown, Reason = unknown };
+    }
+
+    /// <summary>
+    /// <c>Unverified</c> needs a review, not only an unknown state: it lasts until the coordinator withdraws the route
+    /// and publishes it again, for example after an upgrade from a version that did not store segments.
+    /// </summary>
+    private async Task<string?> RoadProblem(ShelterAssignment assignment, CancellationToken cancellation)
+    {
+        var restrictions = await routing.GetRestrictions(assignment.Ref.Key, cancellation);
+        return restrictions.Status switch
+        {
+            "Valid" => null,
+            "Conflict" or "Unverified" => restrictions.Reason ?? "RouteUnverified",
+            _ => throw RoutingClient.Unavailable(),
+        };
     }
 
     private async Task<string?> PlanProblem(ShelterAssignment assignment, CancellationToken cancellation)

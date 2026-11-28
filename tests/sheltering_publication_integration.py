@@ -380,6 +380,79 @@ def group_plan_review(client, plan, held):
     party_publish(client, held, "case-15", "publish-again", 422, "GroupPlanReviewRequired")
 
 
+def closure(client, segment, closed, revision):
+    client.call("situation/commands/closure", {"commandId": f"closure-{revision}", "segmentId": segment,
+                                               "closed": closed, "expectedRevision": revision})
+
+
+def road_closures(client):
+    """A published route is checked against new closures on its own segments (INV-01)."""
+    client.command("open-shelter-assignment", {
+        "commandId": "open-case-31", "incidentId": INCIDENT, "caseId": CASE, "legId": LEG,
+        "needs": {"places": 1, "accessiblePlaces": 0}, "groupPlanRef": None})
+    held = book(client, "book-road", "shelter-a")
+    current = reconcile(client, "publish-road", held["version"])
+    assert current["state"] == "Current", current
+    published = client.query("routing/queries/route-instruction", {"kind": "shelter-assignment", "id": SUBJECT})
+    assert published["current"].get("segments") == ["walk-to-pickup", "east-link", "bridge-2"], published
+    events = route_events(client)
+
+    closure(client, "north-link", True, 0)
+    assert instruction(client) == current, "a closure elsewhere does not affect this route"
+    closure(client, "bridge-2", True, 1)
+    for _ in range(2):
+        review = instruction(client)
+        assert (review["state"], review["reason"]) == ("ReviewRequired", "RouteSegmentClosed"), review
+    restrictions = client.query("routing/queries/route-restrictions", {"kind": "shelter-assignment", "id": SUBJECT})
+    assert (restrictions["status"], restrictions["segments"], restrictions["situationRevision"]) == (
+        "Conflict", ["bridge-2"], 2), restrictions
+    closure(client, "bridge-2", False, 2)
+    changed = instruction(client)
+    assert (changed["state"], changed["reason"]) == ("ReviewRequired", "RouteSegmentChanged"), changed
+    closure(client, "bridge-2", True, 3)
+    assert route_events(client) == events and client.assignment(CASE) == held, "reading the state changes nothing"
+    return held
+
+
+def situation_unavailable(client):
+    unknown = instruction(client)
+    assert (unknown["state"], unknown["reason"]) == ("PublicationUnknown", "RoutingUnavailable"), unknown
+    assert unknown["instruction"]["current"] is not None, unknown
+
+
+def forget_segments(path):
+    """Turns the stored instruction into one that was published before segments were stored."""
+    text = path.read_text(encoding="utf-8")
+    state = json.loads(text)
+    removed = 0
+
+    def strip(value):
+        nonlocal removed
+        if isinstance(value, dict):
+            if "routeVersion" in value and "segments" in value:
+                del value["segments"]
+                removed += 1
+            for item in value.values():
+                strip(item)
+        elif isinstance(value, list):
+            for item in value:
+                strip(item)
+
+    strip(state)
+    assert removed, "the published route stores its segments"
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def withdraw_closed_route(client, held):
+    withdrawn = reconcile(client, "withdraw-road", held["version"])
+    assert (withdrawn["state"], withdrawn["instruction"]["current"]) == ("PendingPublication", None), withdrawn
+    assert withdrawn["instruction"]["lastWithdrawal"]["reasonCode"] == "RouteSegmentClosed", withdrawn
+    assert reconcile(client, "withdraw-road", held["version"]) == withdrawn
+    assert client.assignment(CASE) == held, "withdrawing the route keeps the hold"
+    reconcile(client, "publish-closed-road", held["version"], 422, "RouteIneligible")
+    assert [event[0] for event in route_events(client)] == ["RoutePublished.v1", "RouteWithdrawn.v1"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5880)
@@ -440,12 +513,29 @@ def main():
             del os.environ["Grouping__OperatorsFile"]
         with start_services(args.port, Path(directory), sheltering=True) as base:
             group_plan_review(Client(base, token=SERVICE_TOKEN), plan, held)
+    with TemporaryDirectory(prefix="sheltering-closures-", dir=ARTIFACTS) as directory:
+        state = Path(directory)
+        with start_services(args.port, state, sheltering=True) as base:
+            held = road_closures(Client(base, token=SERVICE_TOKEN))
+        with start_services(args.port, state, sheltering=True,
+                            overrides={"Situation__BaseUrl": "http://127.0.0.1:1"}) as base:
+            situation_unavailable(Client(base, token=SERVICE_TOKEN))
+        stored = state / "routing-instructions.json"
+        original = stored.read_bytes()
+        forget_segments(stored)
+        with start_services(args.port, state, sheltering=True) as base:
+            legacy = instruction(Client(base, token=SERVICE_TOKEN))
+            assert (legacy["state"], legacy["reason"]) == ("ReviewRequired", "RouteSegmentsUnknown"), legacy
+        stored.write_bytes(original)
+        with start_services(args.port, state, sheltering=True) as base:
+            withdraw_closed_route(Client(base, token=SERVICE_TOKEN), held)
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
           "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
           "incident's coordinator changed assignments and instructions, Routing accepted only Sheltering's "
           "service credential, each account read only its own scope and a plan "
-          "under review blocked publication and put the published route up for withdrawal.")
+          "under review blocked publication and put the published route up for withdrawal. "
+          "Closures on a published route did the same, and closures elsewhere did not.")
 
 
 if __name__ == "__main__":

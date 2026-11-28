@@ -41,7 +41,7 @@ def local_url(port):
 @contextmanager
 def start_services(port, data_dir, scenario="sample", city_directory=None, sheltering=False, *,
                    auto_replan=None, evacuation_enabled=None, shelter_holds=False,
-                   shelter_operators=None):
+                   shelter_operators=None, overrides=None):
     data_dir.mkdir(parents=True, exist_ok=True)
     services = [*SERVICES, ("Sheltering", "Cassini.Sheltering", 5)] if sheltering else SERVICES
     env = dict(os.environ)
@@ -96,6 +96,7 @@ def start_services(port, data_dir, scenario="sample", city_directory=None, shelt
                            "Routing__PublicationTokenSha256": hashlib.sha256(token.encode()).hexdigest(),
                            "Sheltering__ReadToken": tokens["routing-reader"]}
             env.update({name: value for name, value in credentials.items() if name.casefold() not in configured_names})
+    env.update(overrides or {})  # tests only, for example an unreachable owner
     children = []
     try:
         for directory, assembly, offset in services:

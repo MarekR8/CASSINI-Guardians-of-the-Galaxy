@@ -239,6 +239,23 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 
 - CI on `3e5a4bf` (checkpoint 17): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
 
+## Checkpoint 18 — published shelter routes against new closures (INV-01)
+
+- Confirmed safety defect, reproduced before the fix: `bridge-2`, a segment of a published shelter route, was closed, and the route still read as `Current`.
+- Routing stores the route's segments at publication (`current.segments`, optional). The new `GET /queries/route-restrictions` compares them with the current closures and needs the service token. Evidence IDs have not changed.
+  - `Conflict`: a segment is closed, or has changed since publication even if it is open again. A closure elsewhere does not affect the route.
+  - `Unverified`: the route has no stored segments, or the Situation history or revision cannot confirm it.
+- Decision on passed segments: every segment counts. A position report does not prove which segments were passed, and a confirmed exit does not cover the shelter leg. A person past the closure may therefore be shown for review. The exercise clock and positions are not used.
+- Sheltering checks roads first, then the plan and the transport. `Conflict` and `Unverified` both give `ReviewRequired`. An older route without segments can be withdrawn and published again, which an unknown state would not allow. If Situation cannot be read, the state is `PublicationUnknown`, unless another check found a problem. Queries change nothing. The existing withdrawal keeps the hold, and the safe first leg did not change.
+- **Upgrade effect:** every shelter route published before this checkpoint shows `ReviewRequired` / `RouteSegmentsUnknown` until the coordinator withdraws it and publishes it again. Stored data is not migrated.
+- `tests/sheltering_publication_integration.py` (standard CI) covers closures elsewhere and on the route, reopening, repeated reads, unavailable Situation, a stored route without segments, withdrawal and its retry, the kept hold and the blocked new publication. Routing unit tests cover the missing history, older snapshot and empty route cases. `start_services` has a test-only `overrides` argument. All data is synthetic.
+- Local, all passed: builds with 0 warnings; publication, Routing tests, `offline_demo.py --test`, `--sheltering --test`, Dispatch transport, browser, reservations, destination routing, Grouping, the board tests, the events test on RabbitMQ 4.4 with fresh PostgreSQL 17, the base image build, and the image rehearsal with no internet access and a catalog restart. The browser test does not include a road closure; the panel shows it through the same `ReviewRequired` state. `tests/e2e` and the other Dispatch suites were not rerun locally. CI for this checkpoint is recorded below once it finishes.
+- Still open:
+  - The check runs when the instruction is read or reconciled. No event or notification is sent when a road closes, and a route is withdrawn only by the coordinator.
+  - The event-driven board still shows publication facts only, so on the live bus it can show `Current` while `shelter-instruction` shows `ReviewRequired`.
+  - The check does not cover other hazards or a route's expiry. The panel marks an expired route, but the state stays `Current`.
+  - The limits of transport and plan checks from checkpoints 14 to 17, and the configuration and access gaps from checkpoints 8 to 12, remain.
+
 ## Next step
 
-Check a published shelter route against new road closures (INV-01). Start with a failing test: publish a route, then close one of its segments without changing the shelter. The state must not stay `Current`. The route's segments are not stored in the instruction today. Store them at publication as an optional field, then let Routing compare them with the current closures, without using the exercise clock or the person's position. A closure elsewhere must not cause a review. An older route without stored segments must be shown as not verified, not as safe. Show a confirmed conflict as `ReviewRequired`, keep queries read-only and use the existing withdrawal. Decide, and document, how to treat segments a person has already passed, because a confirmed position or exit is the only evidence for that.
+Make the event-driven board (`shelter-instruction-board`, live bus) agree with `shelter-instruction`, so it never counts a route as `Current` when its roads, plan or transport no longer support it. Start with a failing test on RabbitMQ: publish a route, close one of its segments, and compare both views. Prefer reusing the workflow's read-only evaluation when the board is read, instead of copying its rules. Keep event ordering, deduplication, the coordinator-only access check and the `unverified` count. Measure the extra owner calls per row, and describe them in the contract. Also add the missing access test for the board from checkpoint 11.
