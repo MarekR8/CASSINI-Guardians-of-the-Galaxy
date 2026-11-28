@@ -289,6 +289,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - A user with access to Docker can read the tokens in the containers' environment. These are exercise accounts, not an identity system.
   - The OIDC gap from checkpoint 8 and the other limits from checkpoints 10 and 12 to 19 remain.
 
+- CI on `31c4ce5` (checkpoint 20): all 11 jobs passed in both the `push` and `pull_request` runs, including the protected overlay on Linux in `verify-sheltering-images`. Work on the next step has started.
+
 ## Next step
 
 Close the OIDC gap from checkpoint 8: with `SiteCatalog:AccessMode=oidc`, only `configure-shelter` is protected. Without `Sheltering:OperatorsFile`, the allocation, reception and instruction endpoints stay open. Start with a failing test in `tests/sheltering_stage_b.py`: in OIDC mode without the accounts file, these commands and reads must be refused. The smallest safe fix is to fail closed: Sheltering should not start in OIDC mode without an accounts file. First check what the existing OIDC tests and `verify-site-catalog-stage-b` rely on, and keep `demo` and `readonly` unchanged. Mapping OIDC roles to these endpoints needs its own decision, because one `Authorization` header cannot carry both an OIDC token and an exercise account token. Document this limit in the contract and runbook.
