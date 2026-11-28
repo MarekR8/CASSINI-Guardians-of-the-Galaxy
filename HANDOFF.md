@@ -94,9 +94,23 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - Local: full build with 0 warnings, publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping and the SH-W5 replay all passed. RabbitMQ, PostgreSQL and Docker were not rerun locally; no storage, broker or Compose code changed.
 - Still open:
   - Sheltering's allocation and instruction queries, including the outbox and evidence, do not check the accounts. Routing reads `shelter-assignment` without a credential, so it needs a service reader credential first (Grouping already has `Grouping:ReadToken`).
-  - Routing's own `publish-route` and `withdraw-route` do not check the caller, so a direct call bypasses the Sheltering check. They still validate the booking and route.
+  - Routing's own `publish-route` and `withdraw-route` did not check the caller (closed in checkpoint 9).
   - `SiteCatalog:AccessMode=oidc` protects `configure-shelter` only. Without `OperatorsFile`, the six commands remain open in that mode.
+
+- CI on `f21f96a`: all 11 jobs passed in both the `push` and `pull_request` runs, including RabbitMQ, PostgreSQL, images and e2e.
+
+## Checkpoint 9 — service credential for Routing's instruction commands
+
+- Confirmed defect, reproduced before the fix: with operator accounts on, an anonymous `publish-route` sent directly to Routing returned 200 and issued route version 3, bypassing the coordinator check.
+- `src/Routing/Publication/PublicationAccess.cs`: with `Routing:PublicationTokenSha256`, `publish-route` and `withdraw-route` require the matching bearer token (`401 ServiceAuthenticationRequired`). The check runs before the receipt lookup. An invalid hash stops Routing at startup (checked manually). Sheltering's `RoutingClient` sends `Routing:PublicationToken`. If Routing refuses it, the coordinator gets `503 RoutingAccessDenied`, not a 401 about their own account.
+- No DTO, event or stored data changed. Without the hash, the local demo works as before. `start_services` generates a random token per start when operator accounts are on. No token is in Git or in the Compose files.
+- `tests/sheltering_publication_integration.py` (standard CI) covers direct calls that are valid apart from the caller (anonymous, wrong token, coordinator token), unchanged state after refusals, the working owner-to-owner publication, and a wrong service token followed by a successful retry of the same command after a restart.
+- Local: full build with 0 warnings, publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping, the SH-W5 replay and the Routing checks all passed. RabbitMQ, PostgreSQL and Docker were not rerun locally.
+- Still open:
+  - The hash and the accounts are separate settings. Routing cannot tell that Sheltering requires accounts, so accounts without the hash leave the direct path open. This is documented in both contracts.
+  - Compose does not forward `OperatorsFile` or the publication settings, so the protected mode is tested only with local processes.
+  - The unprotected reads and the OIDC gap listed in checkpoint 8 remain.
 
 ## Next step
 
-Close the direct path in Routing: require an explicit service credential for `publish-route` and `withdraw-route` when the protected mode is configured, send it from Sheltering's `RoutingClient`, and test refusal and the working owner-to-owner call. Then protect Sheltering's allocation and instruction reads with a service reader credential for Routing, and connect revalidated group-plan and Dispatch transport evidence to the same-state reservation chain.
+Protect Sheltering's allocation and instruction reads when operator accounts are on: `shelter-assignment(s)`, `shelter-candidates`, `allocation-outbox`, `allocation-evidence`, `shelter-instruction` and, in live mode, `shelter-instruction-board`. First add a reader credential that Routing sends for `shelter-assignment`, and decide what the panel shows without a token (`tests/sheltering_browser.py` currently expects anonymous assignment rows). Then connect revalidated group-plan and Dispatch transport evidence to the same-state reservation chain.

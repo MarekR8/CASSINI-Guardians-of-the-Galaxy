@@ -6,6 +6,7 @@ retries or stale commands never add a route version or restore withdrawn guidanc
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -188,6 +189,45 @@ def coordinator_scope(base, tokens, saved):
     assert opened["assignment"]["status"] == "Pending", opened
 
 
+def service_scope(base, tokens):
+    """With a publication credential, only Sheltering's workflow changes a Routing instruction."""
+    coordinator = Client(base, token=tokens["coordinator-42"])
+    coordinator.configure("shelter-a", "reopen-a-protected", status="open")
+    held = book(coordinator, "book-a-protected", "shelter-a")
+    hold = held["reservation"]
+    before = instruction(coordinator)["instruction"]
+    events = route_events(coordinator)
+    subject = {"kind": "shelter-assignment", "id": SUBJECT}
+    # Each command is valid apart from the caller, so only the credential check can refuse it.
+    publish = {"commandId": "direct-publish", "subject": subject, "expectedVersion": before["aggregateVersion"],
+               "assignment": {"incidentId": INCIDENT, "caseId": CASE, "legId": LEG, "shelterId": hold["shelterId"],
+                              "reservationId": hold["reservationId"], "assignmentVersion": held["version"]},
+               "route": hold["route"]}
+    callers = [Client(base), Client(base, token="not-a-token"), coordinator]
+    for caller in callers:
+        caller.call("routing/commands/publish-route", publish, 401, "ServiceAuthenticationRequired")
+    assert instruction(coordinator)["instruction"] == before and route_events(coordinator) == events
+
+    # The authorized coordinator still publishes: Sheltering adds its own credential on the owner-to-owner call.
+    current = reconcile(coordinator, "publish-protected", held["version"])
+    assert current["state"] == "Current", current
+    withdraw = {"commandId": "direct-withdraw", "subject": subject, "reasonCode": "CoordinatorReview",
+                "expectedVersion": current["instruction"]["aggregateVersion"],
+                "routeVersion": current["instruction"]["current"]["routeVersion"]}
+    for caller in callers:
+        caller.call("routing/commands/withdraw-route", withdraw, 401, "ServiceAuthenticationRequired")
+    assert instruction(coordinator) == current
+    coordinator.configure("shelter-a", "close-a-protected", status="closed")
+    return invalidate(coordinator, "invalidate-protected")["version"]
+
+
+def wrong_service_credential(base, tokens, version):
+    """A credential Routing refuses is a service fault, not the coordinator's, and leaves the withdrawal pending."""
+    coordinator = Client(base, token=tokens["coordinator-42"])
+    reconcile(coordinator, "withdraw-protected", version, 503, "RoutingAccessDenied")
+    assert instruction(coordinator)["state"] == "WithdrawalPending"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5880)
@@ -204,10 +244,22 @@ def main():
         with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
             tokens = json.loads((Path(directory) / "operator-tokens.json").read_text(encoding="utf-8"))
             coordinator_scope(base, tokens, saved)
+            version = service_scope(base, tokens)
+        os.environ["Routing__PublicationToken"] = "synthetic-wrong-token"
+        try:
+            with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
+                wrong_service_credential(base, tokens, version)
+        finally:
+            del os.environ["Routing__PublicationToken"]
+        # The same command succeeds once the credential is right again.
+        with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
+            coordinator = Client(base, token=tokens["coordinator-42"])
+            assert reconcile(coordinator, "withdraw-protected", version)["state"] == "Withdrawn"
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
           "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
-          "incident's coordinator changed assignments and instructions.")
+          "incident's coordinator changed assignments and instructions, and Routing accepted only Sheltering's "
+          "service credential.")
 
 
 if __name__ == "__main__":

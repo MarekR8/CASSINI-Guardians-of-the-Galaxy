@@ -26,7 +26,8 @@ internal sealed record InstructionWithdrawal(int RouteVersion, string ReasonCode
 
 /// <summary>
 /// Repeats Routing's read-only destination check (SH-W3) and calls Routing's instruction commands for the publication
-/// workflow (SH-T06). A Routing rejection keeps its status and code; no answer is <c>503 RoutingUnavailable</c>.
+/// workflow (SH-T06). A Routing rejection keeps its status and code, except a refused service credential, which is
+/// <c>503 RoutingAccessDenied</c>; no answer is <c>503 RoutingUnavailable</c>.
 /// </summary>
 internal sealed class RoutingClient(HttpClient client)
 {
@@ -51,6 +52,10 @@ internal sealed class RoutingClient(HttpClient client)
                 Content = body is null ? null : JsonContent.Create(body, body.GetType(), options: Json),
             };
             using var response = await client.SendAsync(request, cancellation);
+            // Routing refused this service, not the coordinator who asked: never pass it on as the caller's 401 or 403.
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new SiteCatalogError(503, "RoutingAccessDenied",
+                    "Routing refused Sheltering's service credential. Check Routing:PublicationToken.");
             if ((int)response.StatusCode is >= 400 and < 500)
             {
                 var code = await ProblemCode(response, cancellation) ?? "RoutingRejected";
