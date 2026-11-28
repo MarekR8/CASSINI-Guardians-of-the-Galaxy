@@ -22,6 +22,7 @@ builder.Services.AddSingleton(new UnitPositionPolicy(
     builder.Configuration.GetValue("Integrations:Egnos:MaxHpl", 25d)));
 builder.Services.AddSingleton<DispatchQueries>();
 builder.Services.AddSingleton<DispatchCommands>();
+builder.Services.AddSingleton<TransportHandlers>();
 builder.Services.AddSingleton<RouteReview>();
 builder.Services.AddSingleton<UnitRanking>();
 if (builder.Configuration.GetValue("Dispatch:AutoReplan", true))
@@ -82,8 +83,11 @@ queries.MapGet("/assignments", (DispatchQueries handler, CancellationToken cance
     handler.GetAssignments(cancellation));
 queries.MapGet("/unit-candidates", (string? requestId, UnitRanking ranking, CancellationToken cancellation) =>
     ranking.GetCandidates(requestId, cancellation));
+queries.MapGet("/transport-window", (string? transportId, TransportHandlers handler) => handler.GetWindow(transportId));
 
 var commands = app.MapGroup("/commands");
+commands.MapPost("/confirm-transport", (ConfirmTransport command, TransportHandlers handler,
+    CancellationToken cancellation) => handler.Confirm(command, cancellation));
 commands.MapPost("/request", (RequestAssistance command, DispatchCommands handler, CancellationToken cancellation) =>
     handler.RequestAssistance(command, cancellation));
 commands.MapPost("/assign", (AssignUnit command, DispatchCommands handler, CancellationToken cancellation) =>

@@ -36,6 +36,8 @@ jobs:
         run: python3 tests/sheltering_reservations_integration.py --no-build
       - name: Verify shelter route publication and withdrawal (SH-A06, SH-A07)
         run: python3 tests/sheltering_publication_integration.py --no-build
+      - name: Verify the Dispatch transport window for an assisted party
+        run: python3 tests/dispatch_transport_integration.py --no-build
       - name: Verify the SH-W5 instruction replay without a broker
         run: dotnet run --no-build --project src/Sheltering/tests/Cassini.Sheltering.Tests.csproj
       - name: Verify Dispatch with replay and an ORS HTTP stub

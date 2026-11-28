@@ -7,7 +7,7 @@ using Cassini.Routing.Publication;
 namespace Cassini.Routing.Destinations;
 
 internal sealed record DestinationSources(Uri Situation, Uri Sheltering, Uri Management, string? GroupingReadToken = null,
-    string? ShelteringReadToken = null);
+    string? ShelteringReadToken = null, Uri? Dispatch = null);
 internal sealed record AssemblyPointCatalog(int? Revision, int? SituationRevision, DateTimeOffset? At,
     JsonElement[]? AssemblyPoints);
 internal sealed record ShelterAvailabilityCatalog(int? Revision, int? SituationRevision, DateTimeOffset? At,
@@ -81,6 +81,25 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
             assignment.CaseId != caseId || assignment.LegId != legId)
             throw Unavailable(code);
         return assignment;
+    }
+
+    /// <summary>
+    /// The window a transport operator confirmed in Dispatch, or null when there is none. An unavailable or invalid
+    /// answer is an error, never a missing window.
+    /// </summary>
+    internal async Task<TransportWindow?> ReadTransport(string transportId, CancellationToken cancellation)
+    {
+        const string code = "TransportEvidenceUnavailable";
+        if (sources.Dispatch is null || !ValidId(transportId))
+            return null;
+        var window = await ReadResponse<TransportWindow>(
+            new Uri(sources.Dispatch, $"queries/transport-window?transportId={Uri.EscapeDataString(transportId)}"),
+            cancellation, code, notFoundCode: "TransportWindowNotFound");
+        if (window is null)
+            return null;
+        if (window.TransportId != transportId || window.Exit is not { Length: > 0 } || window.CaseIds is not { Length: > 0 })
+            throw Unavailable(code);
+        return window with { Source = TransportWindow.Dispatch };
     }
 
     internal Task<TravelSubject> ReadSubject(string incidentId, string? groupId, CancellationToken cancellation)

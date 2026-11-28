@@ -167,8 +167,16 @@ internal sealed class DispatchCommands(
                     priorStatus.Revision ?? current.Route.Revision, current.LastKnownNode,
                     priorStatus.Code, priorStatus.Segments)] };
             updated = RecordRouteDecision(updated, "Replanned", command.CommandId!, command.ConfirmedStartNode);
-            return (latest with { Assignments = Replace(latest.Assignments,
-                item => item.AssignmentId == updated.AssignmentId, updated) }, updated, 200);
+            // The confirmed window belongs to the old route. Before pickup the seats are no longer confirmed either;
+            // after pickup the passengers are on board and stay with this assignment.
+            var released = current.State == "PickupConfirmed" ? [] : current.PassengerRequestIds ?? [];
+            updated = updated with { Transport = null,
+                PassengerRequestIds = released.Length == 0 ? current.PassengerRequestIds : null };
+            return (latest with
+            {
+                Requests = TransportHandlers.SetState(latest.Requests, released, "Open"),
+                Assignments = Replace(latest.Assignments, item => item.AssignmentId == updated.AssignmentId, updated),
+            }, updated, 200);
         });
     }
 
@@ -237,8 +245,8 @@ internal sealed class DispatchCommands(
         {
             changed = changed with
             {
-                Requests = Replace(view.Requests, item => item.RequestId == request.RequestId,
-                    request with { State = state == "Cancelled" ? "Open" : "Completed", Version = request.Version + 1 }),
+                Requests = TransportHandlers.SetState(view.Requests,
+                    [request.RequestId, .. current.PassengerRequestIds ?? []], state == "Cancelled" ? "Open" : "Completed"),
                 Units = Replace(view.Units, item => item.UnitId == unit.UnitId,
                     unit with { State = "Available", Node = node }),
             };
