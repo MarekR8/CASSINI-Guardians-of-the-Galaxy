@@ -1,7 +1,8 @@
-// SH-T07: shelters, travel-party decisions, assignments and reception (opt-in sheltering overlay, sample scenario).
+// SH-T07: shelters, travel-party decisions, assignments and reception (sample scenario).
 // Each fact comes from its owner and is shown separately: a verified exit (Management), a point check-in (no owner
-// yet), a reservation (Sheltering allocation), a published route (SH-T06, not wired yet) and a confirmed reception
-// (Sheltering reception). Nothing here infers one fact from another.
+// yet), a reservation (Sheltering allocation), a published route (Routing, read through the SH-T06
+// `shelter-instruction` query) and a confirmed reception (Sheltering reception). Nothing here infers one fact from
+// another: a reservation is never shown as a published route.
 //
 // Staleness: the panel keeps the last consistent read with its revisions. When a read fails, or the shelters were
 // read against an older Situation revision, the panel says so and shows no instruction as current.
@@ -13,7 +14,12 @@ const assignmentLabels = {
   Pending: 'czeka na rezerwację', Reserved: 'zarezerwowano', AwaitingReplacement: 'wycofana · czeka na zastępstwo',
   Admitted: 'wykorzystana przy przyjęciu', Closed: 'zamknięta po wyjściu',
 };
-const planLabels = { Approved: 'zatwierdzony', ReviewRequired: 'wymaga przeglądu', Superseded: 'zastąpiony' };
+// SH-W5 instruction states (Sheltering `shelter-instruction`). Only `Current` names an issued route.
+const instructionLabels = {
+  PendingPublication: 'czeka na publikację', WithdrawalPending: 'do wycofania', Withdrawn: 'wycofana',
+  NoInstruction: 'brak instrukcji', PublicationUnknown: 'stan publikacji nieznany',
+};
+const planLabels ={ Approved: 'zatwierdzony', ReviewRequired: 'wymaga przeglądu', Superseded: 'zastąpiony' };
 const siteReasons = {
   SiteClosed: 'zamknięty', SiteDraft: 'w przygotowaniu', SiteSuspended: 'zawieszony',
   OutsideOperatingWindow: 'poza godzinami działania', UnverifiedEvidence: 'brak weryfikacji',
@@ -96,11 +102,15 @@ export function initSheltering() {
       const groupIds = [...new Set(assignments.assignments.map(item => item.groupPlanRef?.groupId).filter(Boolean))];
       const plans = await Promise.all(groupIds.map(async groupId => [groupId,
         await optional('management', 'queries/approved-travel-plans/' + encodeURIComponent(groupId) + '?incidentId=' + incident)]));
+      // A failed instruction read leaves only that cell unknown; it never falls back to the reservation.
+      const instructions = await Promise.all(assignments.assignments.map(async item => [item.caseId + '/' + item.legId,
+        await optional('sheltering', 'queries/shelter-instruction?incidentId=' + incident +
+          '&caseId=' + encodeURIComponent(item.caseId) + '&legId=' + encodeURIComponent(item.legId))]));
       if (current !== sequence) return;
       last = {
         observedAt: new Date(), situationRevision: shelters.situationRevision, assignmentRevision: assignments.revision,
         points: points.assemblyPoints, shelters: shelters.shelters, assignments: assignments.assignments,
-        reception, plans: Object.fromEntries(plans), cases: context.cases ?? [],
+        reception, plans: Object.fromEntries(plans), instructions: Object.fromEntries(instructions), cases: context.cases ?? [],
         consistent: points.situationRevision === shelters.situationRevision,
       };
       render(false);
@@ -208,12 +218,47 @@ export function initSheltering() {
         cell(!person ? 'brak sprawy w Management' : person.progress === 'ExitConfirmed' ? 'potwierdzone' : 'niepotwierdzone', 'fact-exit'),
         cell('brak właściciela danych', 'fact-checkin'),
         cell(reservation, 'fact-reservation'),
-        cell('nieopublikowana · SH-T06', 'fact-route'),
+        routeCell(assignment, stale),
         cell(!last.reception.ok ? 'brak uprawnień' : admission
           ? `${admission.shelterId}${admission.departedAt ? ' · wyszedł' : ' · obecny'}` : 'nieprzyjęty', 'fact-reception'),
       );
       return row;
     }));
+  }
+
+  function routeCell(assignment, stale) {
+    const read = last.instructions[assignment.caseId + '/' + assignment.legId];
+    const value = read?.ok ? read.body : null;
+    const route = value?.state === 'Current' ? value.instruction.current : null;
+    const expired = route && context.at && new Date(route.validUntil) <= new Date(context.at);
+    const text = !value ? 'brak odczytu instrukcji'
+      : route ? `${stale ? 'ostatnio: ' : ''}opublikowana · trasa ${route.routeVersion}` +
+        (stale ? ' (niepotwierdzone)' : expired ? ' · wygasła' : '')
+        : (instructionLabels[value.state] || value.state) + (value.reason ? ` · ${value.reason}` : '') +
+          (value.state === 'Withdrawn' && value.instruction?.lastWithdrawal
+            ? ` (trasa ${value.instruction.lastWithdrawal.routeVersion})` : '');
+    const result = cell(text, 'fact-route');
+    result.dataset.instruction = value?.state ?? 'Unread';
+    // The coordinator publishes the current hold or withdraws guidance the assignment no longer supports.
+    // Routing decides; a stale view offers no action.
+    if (!stale && (value?.state === 'PendingPublication' || value?.state === 'WithdrawalPending'))
+      result.append(action(value.state === 'PendingPublication' ? 'Opublikuj trasę' : 'Wycofaj trasę',
+        () => reconcile(assignment, value.state)));
+    return result;
+  }
+
+  async function reconcile(assignment, state) {
+    const label = state === 'PendingPublication' ? 'Publikacja' : 'Wycofanie';
+    try {
+      await call('sheltering', 'commands/reconcile-shelter-instruction', {
+        commandId: commandId(), incidentId: context.incidentId, caseId: assignment.caseId, legId: assignment.legId,
+        expectedAssignmentVersion: assignment.version,
+      });
+      outcome = `${label} trasy dla ${assignment.caseId} zapisana w Routing.`;
+    } catch (error) {
+      outcome = `${label} trasy dla ${assignment.caseId} odrzucona: ${error.code || error.message}.`;
+    }
+    refresh();
   }
 
   async function report(operation, site, people) {

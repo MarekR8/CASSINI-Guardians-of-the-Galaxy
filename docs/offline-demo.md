@@ -133,10 +133,10 @@ Każda kolumna tabeli pochodzi od innego właściciela:
 | Wyjście ze strefy | Management | |
 | Check-in w punkcie | brak | Żadna usługa nie prowadzi go jeszcze. Panel pisze „brak właściciela danych”. |
 | Rezerwacja | Sheltering | |
-| Opublikowana trasa | SH-T06 | Jeszcze nie podłączona. Panel pisze „nieopublikowana · SH-T06”. |
+| Opublikowana trasa | Routing (odczyt `sheltering/queries/shelter-instruction`) | Tylko stan `Current` daje „opublikowana · trasa N”. Pozostałe stany: „czeka na publikację”, „do wycofania”, „wycofana · powód (trasa N)”, „brak instrukcji”, „stan publikacji nieznany” (Routing niedostępny), „brak odczytu instrukcji”. Przyciski **Opublikuj trasę** i **Wycofaj trasę** wysyłają `reconcile-shelter-instruction`; decyzję podejmuje Routing. |
 | Przyjęcie | Sheltering | |
 
-Wycofany przydział zawsze ma etykietę „wycofana”. Gdy odczyt się nie powiedzie albo Situation ma nowszą rewizję niż ta, przy której sprawdzono schronienia, panel podaje czas i rewizję ostatniego spójnego odczytu. Rezerwacje oznacza wtedy jako „ostatnio … (niepotwierdzone)” i ukrywa przyciski akcji.
+Wycofany przydział zawsze ma etykietę „wycofana”. Gdy odczyt się nie powiedzie albo Situation ma nowszą rewizję niż ta, przy której sprawdzono schronienia, panel podaje czas i rewizję ostatniego spójnego odczytu. Rezerwacje i opublikowane trasy oznacza wtedy jako „ostatnio … (niepotwierdzone)” i ukrywa przyciski akcji.
 
 Konta operatorów działają tylko wtedy, gdy Sheltering ma ustawione `Sheltering__OperatorsFile`. Wtedy przyjęcia odczytuje i zgłasza tylko posiadacz tokenu z tego pliku (granica ról SH-T05 Stage B). Token wpisuje się w polu **Token operatora ćwiczenia**. Panel trzyma go tylko w pamięci karty i wysyła wyłącznie w swoich zapytaniach.
 
