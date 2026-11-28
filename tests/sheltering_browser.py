@@ -140,6 +140,12 @@ def journey(page, base, tokens, shots):
     expect(row).to_have_attribute("data-status", "Admitted")
     # Admission does not withdraw the route by itself: it is shown as guidance to withdraw, then withdrawn by Routing.
     expect(published).to_have_attribute("data-instruction", "WithdrawalPending")
+    # Withdrawing guidance is the coordinator's decision: the shelter operator is refused and the state stays.
+    published.locator("button", has_text="Wycofaj trasę").click()
+    expect(page.locator("#sheltering-status")).to_contain_text("RoleNotPermitted")
+    expect(published).to_have_attribute("data-instruction", "WithdrawalPending")
+    use_token("coordinator-42")
+    expect(reception).to_have_count(2)
     published.locator("button", has_text="Wycofaj trasę").click()
     expect(published).to_have_attribute("data-instruction", "Withdrawn")
     expect(published).to_have_text("wycofana · ArrivedAtShelter (trasa 1)")

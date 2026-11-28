@@ -5,6 +5,7 @@ leaves it pending, a replacement is published with a newer route version, a clos
 retries or stale commands never add a route version or restore withdrawn guidance."""
 
 import argparse
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -141,6 +142,52 @@ def after_restart(client, saved):
     assert route_events(client) == saved["events"]
 
 
+def coordinator_scope(base, tokens, saved):
+    """With operator accounts, only a coordinator of every referenced incident changes assignments or instructions."""
+    anonymous = Client(base)
+    coordinator = Client(base, token=tokens["coordinator-42"])
+
+    def facts():
+        assignments = anonymous.query("sheltering/queries/shelter-assignments", {"incidentId": INCIDENT})
+        outbox = anonymous.query("sheltering/queries/allocation-outbox", {"after": 0})["entries"]
+        return assignments, len(outbox), route_events(anonymous)
+
+    def commands(incident):
+        ref = {"incidentId": incident, "caseId": CASE, "legId": LEG}
+        return {
+            "open-shelter-assignment": {**ref, "caseId": "case-32", "needs": {"places": 1, "accessiblePlaces": 0}},
+            "reserve-shelter-places": {"assignments": [ref]},
+            "reassign-shelter-places": {"assignments": [ref]},
+            "invalidate-shelter-assignment": ref,
+            "release-shelter-reservation": ref,
+            "reconcile-shelter-instruction": ref,
+        }
+
+    before = facts()
+    for name, body in commands(INCIDENT).items():
+        body = {**body, "commandId": "denied-" + name}
+        anonymous.command(name, body, 401, "AuthenticationRequired")
+        Client(base, token="not-a-token").command(name, body, 401, "AuthenticationRequired")
+        Client(base, token=tokens["op-shelter-a"]).command(name, body, 403, "RoleNotPermitted")
+    for name, body in commands("incident-99").items():
+        coordinator.command(name, {**body, "commandId": "other-" + name}, 403, "IncidentNotAssigned")
+    # One foreign person or a foreign plan puts the whole batch out of scope.
+    own, foreign = ({"incidentId": incident, "caseId": CASE, "legId": LEG} for incident in (INCIDENT, "incident-99"))
+    plan = {"incidentId": "incident-99", "groupId": "group-x", "planRevision": 1}
+    for name in ("reserve-shelter-places", "reassign-shelter-places"):
+        coordinator.command(name, {"commandId": "mixed-" + name, "assignments": [own, foreign]}, 403, "IncidentNotAssigned")
+        coordinator.command(name, {"commandId": "plan-" + name, "assignments": [own], "groupPlanRef": plan},
+                            403, "IncidentNotAssigned")
+    # A stored receipt is not a way around the role check.
+    reconcile(anonymous, "withdraw-a", saved["version"], 401, "AuthenticationRequired")
+    assert facts() == before, "a refused command changes nothing"
+
+    assert reconcile(coordinator, "withdraw-a", saved["version"]) == saved["withdrawn"]
+    opened = coordinator.command("open-shelter-assignment", {
+        **commands(INCIDENT)["open-shelter-assignment"], "commandId": "open-by-coordinator"})
+    assert opened["assignment"]["status"] == "Pending", opened
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5880)
@@ -154,9 +201,13 @@ def main():
             saved = publication(Client(base))
         with start_services(args.port, Path(directory), sheltering=True) as base:
             after_restart(Client(base), saved)
+        with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
+            tokens = json.loads((Path(directory) / "operator-tokens.json").read_text(encoding="utf-8"))
+            coordinator_scope(base, tokens, saved)
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
-          "the guidance, stale commands were rejected and the state survived a restart.")
+          "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
+          "incident's coordinator changed assignments and instructions.")
 
 
 if __name__ == "__main__":

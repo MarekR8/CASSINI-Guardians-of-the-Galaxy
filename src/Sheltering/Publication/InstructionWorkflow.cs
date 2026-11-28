@@ -7,7 +7,10 @@ namespace Cassini.Sheltering.Publication;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ReconcileShelterInstructionCommand(
-    string? CommandId, string? CorrelationId, string? IncidentId, string? CaseId, string? LegId, int? ExpectedAssignmentVersion);
+    string? CommandId, string? CorrelationId, string? IncidentId, string? CaseId, string? LegId, int? ExpectedAssignmentVersion) : ICoordinatorCommand
+{
+    IEnumerable<string?> ICoordinatorCommand.IncidentIds => [IncidentId];
+}
 
 /// <summary>SH-W5 instruction state: the Sheltering assignment next to the Routing instruction for the same leg.</summary>
 internal sealed record ShelterInstruction(string State, string? Reason, ShelterAssignment Assignment, RouteInstructionView? Instruction);
