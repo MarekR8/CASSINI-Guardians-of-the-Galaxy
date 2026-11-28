@@ -100,7 +100,11 @@ def main():
         with start_services(args.port, folder, sheltering=True) as base:
             client = Client(base)
             saved = publication(client)
-            eventually(lambda: settled(client, len(saved["events"])), timeout=60)
+            # The queue also carries Sheltering's own allocation events, so the ack count alone can be reached
+            # before the final withdrawal is consumed: wait for the board to reach it as well.
+            eventually(lambda: settled(client, len(saved["events"])) and any(
+                row["key"] == SUBJECT and row["state"] == "Withdrawn" for row in board(client)["entries"]),
+                       timeout=60)
             withdrawn = entry(client)
             assert (withdrawn["state"], withdrawn["routeVersion"], withdrawn["instructionVersion"]) == ("Withdrawn", None, 3)
             assert board(client)["counts"] == {"Withdrawn": 1}, board(client)

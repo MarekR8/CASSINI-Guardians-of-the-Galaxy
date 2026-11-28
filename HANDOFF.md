@@ -82,6 +82,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - `docs/offline-demo.md` describes the column states. The SH-T07 task document is left as the historical spec.
 - Local (Windows, .NET 10.0.404, Playwright 1.49.1 Chromium): `tests/sheltering_browser.py` with build passed; `offline_demo.py --test --no-build` (including the default sample flow) and `--sheltering --test --no-build` passed; `git diff --check` passed. The Playwright `tests/e2e` suite does not touch this panel and was not rerun.
 
+- CI on `5ae1013`: the `pull_request` run passed. The `push` run failed in `verify-sheltering-events` at the board assertion right after `settled`. Cause: `sheltering.events` also carries Sheltering's own allocation events, so the ack threshold (count of Routing events) can be reached before the final withdrawal is consumed. The test now also waits for the board entry to reach `Withdrawn`; the assertion is unchanged. It passed 3 consecutive times locally on fresh RabbitMQ 4.4 + PostgreSQL 17. (A second run on the same database fails at booking because the state is not fresh; CI always starts empty.)
+
 ## Next step
 
 Reconcile service-level allocation and Grouping authorization with owner-to-owner reads, and connect dynamically revalidated group-plan/Dispatch transport evidence to the same-state reservation chain.
