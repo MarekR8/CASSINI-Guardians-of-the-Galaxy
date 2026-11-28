@@ -272,6 +272,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - A closure still sends no notification. The change is visible when someone reads the instruction or the board.
   - The event test limit and the Routing outage risk for event gap reads from checkpoint 10 remain, as do the gaps from checkpoints 8, 9 and 12, the transport and plan limits from checkpoints 14 to 17, and the limits listed in checkpoint 18.
 
+- CI on `5a94bc7` (checkpoint 19): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Make the protected mode usable and fail closed in Compose, because it is tested only with local processes. Add an optional overlay that mounts an operator accounts file from outside Git and passes the publication token, its hash and the `assignment-reader` token through blank variables in `.env.example`. Missing values must stop the overlay with a clear error, and the default offline stack must not change. Start with a failing check that the overlay rejects an incomplete configuration. Then, on built images, check that anonymous commands and reads are refused and that a coordinator's publication works. Document how to generate the values without putting secrets in Git. Keep the OIDC gap from checkpoint 8 as a separate item.
