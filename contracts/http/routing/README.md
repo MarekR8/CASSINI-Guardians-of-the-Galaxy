@@ -5,7 +5,7 @@ Routing exposes these read-only queries under `/api/routing` through the Gateway
 | Method and path | Result |
 | --- | --- |
 | `GET /queries/destination-route` | Assess a typed destination with `destinationKind=exit\|assemblyPoint\|shelter` and `destinationId`. Returns `Eligible` with route evidence or `Ineligible` with a reason. |
-| `GET /queries/first-leg` | Evaluate a direct shelter option for an individual `caseIds` value and its current Sheltering `reservationId`. Otherwise evaluate safe exits and assembly points independently of shelter capacity. Returns `DirectShelter`, `ShelterPending`, `AlreadyOutsideHazard`, or `EscalationRequired`, plus relevant reasons. |
+| `GET /queries/first-leg` | Evaluate a direct shelter option for an individual `caseIds` value and its current Sheltering `reservationId`. Otherwise evaluate safe exits and assembly points independently of shelter capacity. Returns `DirectShelter`, `ShelterPending`, `AlreadyOutsideHazard`, or `EscalationRequired`, plus relevant reasons. With the service credential configured (see below), a `reservationId` is used only for a request that carries it. Other callers get the safe first leg with the reason `ReservationAccessDenied`, whether or not the reservation exists. |
 
 Both queries take `incidentId`, `legId`, `mode=walking\|driving`, optional `at`, and a `clearBy` time when starting inside the hazard. They accept a graph `node`, or `caseIds` to resolve the latest Management position. A party from Grouping supplies `groupId`, `groupRevision`, and its comma-separated `caseIds`. Routing checks that the party shares a usable origin, includes both sides of required-care links, and uses compatible mobility. Set `stepFree=true` when needed. Omitting `at` uses the current exercise clock. The sample uses `leg-exit` before hazard clearance and `leg-shelter` for a later journey.
 
@@ -32,7 +32,7 @@ Routing owns the guidance issued for a shelter assignment. The subject is `kind=
 
 Every write stores a receipt. The same `commandId` returns the original instruction; changed inputs return `409 CommandConflict`. A failure commits nothing.
 
-With `Routing__PublicationTokenSha256` (the hex SHA-256 of a random token) on Routing, both commands require that token as `Authorization: Bearer <token>`. The check runs before the receipt lookup. Sheltering sends the token from `Routing__PublicationToken`, after it has checked the coordinator. Set both values together and keep them outside Git. An invalid hash stops Routing at startup. Without the hash, the commands stay open for the local exercise, even if Sheltering requires operator accounts. The instruction and outbox queries do not check the token.
+With `Routing__PublicationTokenSha256` (the hex SHA-256 of a random token) on Routing, both commands and the `route-instruction` and `route-outbox` queries require that token as `Authorization: Bearer <token>`. The check runs before the receipt lookup. Sheltering sends the token from `Routing__PublicationToken`, after it has checked the person's account. Set both values together and keep them outside Git. An invalid hash stops Routing at startup. Without the hash, these commands and queries stay open for the local exercise, even if Sheltering requires operator accounts.
 
 | Code | Status | Meaning |
 | --- | --- | --- |

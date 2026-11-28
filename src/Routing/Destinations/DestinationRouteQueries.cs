@@ -46,8 +46,12 @@ internal sealed class DestinationRouteQueries(
         return result;
     }
 
+    /// <summary>
+    /// Routing reads a reservation with its own credential, so <paramref name="mayUseReservation"/> must come from the
+    /// caller's. Without it, the reservation is ignored before any lookup and the safe first leg is still returned.
+    /// </summary>
     internal async Task<FirstLeg> GetFirstLeg(DestinationRouteRequest request, string? reservationId, string? transportId,
-        CancellationToken cancellation)
+        bool mayUseReservation, CancellationToken cancellation)
     {
         var snapshot = await situation.ReadAsync(cancellation);
         var travel = await ReadTravel(request, snapshot, cancellation);
@@ -61,7 +65,9 @@ internal sealed class DestinationRouteQueries(
                 : new("EscalationRequired", "Pending", snapshot.Revision, null, [reason, new(null, "NoEligibleFirstLeg")]);
         }
 
-        if (reservationId is not null)
+        if (reservationId is not null && !mayUseReservation)
+            reasons.Add(new(null, "ReservationAccessDenied"));
+        else if (reservationId is not null)
         {
             OwnedShelterAssignment? assignment = null;
             var ownerAvailable = true;

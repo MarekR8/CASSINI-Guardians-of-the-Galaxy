@@ -5,9 +5,11 @@ leaves it pending, a replacement is published with a newer route version, a clos
 retries or stale commands never add a route version or restore withdrawn guidance."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import secrets
 import sys
 from tempfile import TemporaryDirectory
 
@@ -17,6 +19,8 @@ from offline_demo import ARTIFACTS, build, start_services
 
 CASE = "case-31"
 SUBJECT = f"{INCIDENT}/{CASE}/{LEG}"
+# Random per run and set explicitly, so the test can also call Routing as the authorized service.
+SERVICE_TOKEN = secrets.token_urlsafe(24)
 
 
 def instruction(client):
@@ -151,7 +155,7 @@ def coordinator_scope(base, tokens, saved):
     def facts():
         assignments = coordinator.query("sheltering/queries/shelter-assignments", {"incidentId": INCIDENT})
         outbox = coordinator.query("sheltering/queries/allocation-outbox", {"after": 0})["entries"]
-        return assignments, len(outbox), route_events(anonymous)
+        return assignments, len(outbox), route_events(Client(base, token=SERVICE_TOKEN))
 
     def commands(incident):
         ref = {"incidentId": incident, "caseId": CASE, "legId": LEG}
@@ -232,15 +236,43 @@ def read_scope(base, tokens):
     read(reader, "shelter-reception", {"shelterId": "shelter-a"}, 403, "ShelterNotAssigned")
 
 
-def service_scope(base, tokens):
-    """With a publication credential, only Sheltering's workflow changes a Routing instruction."""
+def first_leg_scope(base, tokens):
+    """A reservation is used only for the authorized service. Everyone else still gets the safe first leg."""
     coordinator = Client(base, token=tokens["coordinator-42"])
+    leg = {"incidentId": INCIDENT, "caseId": "case-14", "legId": "leg-exit"}
+    coordinator.command("open-shelter-assignment", {**leg, "commandId": "open-first-leg",
+                                                    "needs": {"places": 1, "accessiblePlaces": 0}})
+    travel = {"incidentId": INCIDENT, "legId": "leg-exit", "caseIds": "case-14", "mode": "walking", "at": AT,
+              "clearBy": CLEAR_BY}
+    option = coordinator.query("sheltering/queries/shelter-candidates", travel)["candidates"][0]
+    _, booked = reserve(coordinator, "book-first-leg", option["shelterId"], option["shelterVersion"],
+                        [{**leg, "expectedVersion": 1, "route": option["route"]}])
+    reservation_id = booked["assignments"][0]["reservation"]["reservationId"]
+
+    def first(client, reservation):
+        return client.query("routing/queries/first-leg", {**travel, "reservationId": reservation})
+
+    direct = first(Client(base, token=SERVICE_TOKEN), reservation_id)
+    assert (direct["status"], direct["reservationId"]) == ("DirectShelter", reservation_id), direct
+    for caller in (Client(base), Client(base, token="not-a-token"), coordinator):
+        refused = first(caller, reservation_id)
+        assert (refused["status"], refused["reservationId"]) == ("ShelterPending", None), refused
+        assert refused["route"]["status"] == "Eligible" and refused["route"]["destination"]["kind"] != "shelter", refused
+        assert refused["reasons"][0]["code"] == "ReservationAccessDenied", refused
+        assert option["shelterId"] not in json.dumps(refused), refused
+        assert refused == first(caller, "guessed-reservation"), "the answer does not confirm that a reservation exists"
+
+
+def service_scope(base, tokens):
+    """With a service credential, only Sheltering reads, publishes and withdraws a Routing instruction."""
+    coordinator = Client(base, token=tokens["coordinator-42"])
+    service = Client(base, token=SERVICE_TOKEN)
     coordinator.configure("shelter-a", "reopen-a-protected", status="open")
     held = book(coordinator, "book-a-protected", "shelter-a")
     read_scope(base, tokens)
     hold = held["reservation"]
     before = instruction(coordinator)["instruction"]
-    events = route_events(coordinator)
+    events = route_events(service)
     subject = {"kind": "shelter-assignment", "id": SUBJECT}
     # Each command is valid apart from the caller, so only the credential check can refuse it.
     publish = {"commandId": "direct-publish", "subject": subject, "expectedVersion": before["aggregateVersion"],
@@ -249,8 +281,11 @@ def service_scope(base, tokens):
                "route": hold["route"]}
     callers = [Client(base), Client(base, token="not-a-token"), coordinator]
     for caller in callers:
+        caller.query("routing/queries/route-instruction", subject, 401, "ServiceAuthenticationRequired")
+        caller.query("routing/queries/route-outbox", {"after": 0}, 401, "ServiceAuthenticationRequired")
         caller.call("routing/commands/publish-route", publish, 401, "ServiceAuthenticationRequired")
-    assert instruction(coordinator)["instruction"] == before and route_events(coordinator) == events
+    assert service.query("routing/queries/route-instruction", subject)["aggregateVersion"] == before["aggregateVersion"]
+    assert instruction(coordinator)["instruction"] == before and route_events(service) == events
 
     # The authorized coordinator still publishes: Sheltering adds its own credential on the owner-to-owner call.
     current = reconcile(coordinator, "publish-protected", held["version"])
@@ -266,10 +301,12 @@ def service_scope(base, tokens):
 
 
 def wrong_service_credential(base, tokens, version):
-    """A credential Routing refuses is a service fault, not the coordinator's, and leaves the withdrawal pending."""
+    """A credential Routing refuses is a service fault, not the coordinator's, and the route state reads as unknown."""
     coordinator = Client(base, token=tokens["coordinator-42"])
     reconcile(coordinator, "withdraw-protected", version, 503, "RoutingAccessDenied")
-    assert instruction(coordinator)["state"] == "WithdrawalPending"
+    unknown = instruction(coordinator)
+    assert (unknown["state"], unknown["reason"], unknown["instruction"]) == (
+        "PublicationUnknown", "RoutingAccessDenied", None), unknown
 
 
 def main():
@@ -285,6 +322,8 @@ def main():
             saved = publication(Client(base))
         with start_services(args.port, Path(directory), sheltering=True) as base:
             after_restart(Client(base), saved)
+        os.environ["Routing__PublicationToken"] = SERVICE_TOKEN
+        os.environ["Routing__PublicationTokenSha256"] = hashlib.sha256(SERVICE_TOKEN.encode()).hexdigest()
         with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
             tokens = json.loads((Path(directory) / "operator-tokens.json").read_text(encoding="utf-8"))
             coordinator_scope(base, tokens, saved)
@@ -294,21 +333,24 @@ def main():
             with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
                 wrong_service_credential(base, tokens, version)
         finally:
-            del os.environ["Routing__PublicationToken"]
+            os.environ["Routing__PublicationToken"] = SERVICE_TOKEN
         # The same command succeeds once the credential is right again.
         with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
             coordinator = Client(base, token=tokens["coordinator-42"])
+            assert instruction(coordinator)["state"] == "WithdrawalPending", "the refused call withdrew nothing"
             assert reconcile(coordinator, "withdraw-protected", version)["state"] == "Withdrawn"
             coordinator.configure("shelter-a", "reopen-a-reader", status="open")
             held = book(coordinator, "book-a-reader", "shelter-a")
+            first_leg_scope(base, tokens)
         # Without a valid reader account Routing cannot verify the hold, so it publishes nothing.
         os.environ["Sheltering__ReadToken"] = "synthetic-wrong-token"
         try:
             with start_services(args.port, Path(directory), sheltering=True, shelter_operators=True) as base:
                 coordinator = Client(base, token=tokens["coordinator-42"])
-                events = route_events(coordinator)
+                service = Client(base, token=SERVICE_TOKEN)
+                events = route_events(service)
                 reconcile(coordinator, "publish-reader", held["version"], 503, "RoutingUnavailable")
-                assert instruction(coordinator)["state"] == "PendingPublication" and route_events(coordinator) == events
+                assert instruction(coordinator)["state"] == "PendingPublication" and route_events(service) == events
         finally:
             del os.environ["Sheltering__ReadToken"]
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "

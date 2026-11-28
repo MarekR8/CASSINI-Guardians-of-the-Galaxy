@@ -135,10 +135,27 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - `tests/sheltering_publication_integration.py` (standard CI) covers roles, incidents, site scope, the outbox filter, no reception access for the reader, and a working and a wrong reader token. `tests/sheltering_browser.py` covers the panel without a token, an account change while offline, the operator's filtered rows and clearing the token. Accounts and tokens are synthetic.
 - Local, all passed: builds with 0 warnings; publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping, the board tests, the Routing checks, and the events test on RabbitMQ 4.4 with fresh PostgreSQL 17. The account checks on `shelter-instruction-board` have no test of their own, because the events test runs without accounts. Docker images and the `tests/e2e` suite were not rerun locally.
 - Still open:
-  - Routing's `route-instruction` and `route-outbox` queries, and the `reservationId` path of `first-leg`, do not check the caller. The first two return case, reservation and shelter IDs, so they bypass the new read rules.
+  - (Closed in checkpoint 12.) Routing's `route-instruction` and `route-outbox` queries, and the `reservationId` path of `first-leg`, did not check the caller. The first two return case, reservation and shelter IDs, so they bypass the new read rules.
   - Each `Sheltering:ReadToken` covers one incident, like `Grouping:ReadToken`.
   - The Compose and OIDC gaps from checkpoints 8 and 9, and the event test and gap-read limits from checkpoint 10, remain.
 
+- CI on `59ad3eb`: all 11 jobs passed in both the `push` and `pull_request` runs.
+
+## Checkpoint 12 — Routing instruction reads and reservations in the first leg
+
+- Two confirmed defects, both reproduced before the fix with operator accounts and the service credential on:
+  - An anonymous `route-instruction` returned 200 with the person's instruction. `route-outbox` had no check either.
+  - An anonymous `first-leg` with a case and `reservationId` made Routing read the assignment with its own `Sheltering:ReadToken`. It returned `DirectShelter` and the person's shelter. Reservation IDs are `commandId-caseId`, so they are not secret.
+- With `Routing:PublicationTokenSha256`, `route-instruction` and `route-outbox` now require the service token, like the two commands. Sheltering already sends it on every Routing call. No new setting is needed, and without the hash nothing changes.
+- `first-leg` uses a `reservationId` only for a caller with the service token. Other callers do not get a 401, because a safe exit must not depend on shelter access. They get the normal safe first leg with the reason `ReservationAccessDenied`. The reservation is not looked up, so the answer is the same whether or not it exists.
+- If Routing refuses Sheltering's token, `shelter-instruction` now reads `PublicationUnknown` with reason `RoutingAccessDenied`. A reconcile call still returns `503 RoutingAccessDenied` and changes nothing.
+- `tests/sheltering_publication_integration.py` (standard CI) sets its own random service token. It covers refused and authorized reads, the unknown state and recovery, `DirectShelter` for the service, and the safe first leg with identical answers for real and guessed reservations. The browser test still covers the launcher's automatic tokens.
+- Local, all passed: builds with 0 warnings; publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping, the board tests, the Routing and Gateway checks, and the events test on RabbitMQ 4.4 with fresh PostgreSQL 17. Docker images and the `tests/e2e` suite were not rerun locally. All data is synthetic.
+- Still open:
+  - `destination-route` and `first-leg` return the node and mobility of the requested cases without checking the caller. With a `groupId`, Routing reads the group with `Grouping:ReadToken`, so it can be used to get around Grouping's access check. This was found by code review and not reproduced. Management's own `incident` and `cases` queries are also open, so plan this together with them. A safe first leg must stay available.
+  - With the live bus, a refused service token makes the board's gap read fail, so a route event can reach the dead-letter queue, as in the Routing outage noted in checkpoint 10.
+  - The separate settings, Compose and OIDC gaps from checkpoints 8 and 9, the single-incident read token and missing board access test from checkpoint 11, and the event test limit from checkpoint 10 remain.
+
 ## Next step
 
-Protect Routing's `route-instruction` and `route-outbox` with the existing service credential (Sheltering already sends it on every Routing call), and review what `first-leg` reveals for a `reservationId`. Update the tests that read these queries directly, such as `route_events` in `tests/sheltering_publication_integration.py`. Then connect revalidated group-plan and Dispatch transport evidence to the same-state reservation chain.
+Connect the approved group plan and Dispatch transport to the same-state reservation chain. First agree the contract: which Dispatch read gives a transport window for the cases, origin, Situation revision and accessibility that `destination-route` now takes from the synthetic `TransportWindow` fixture. Keep the fixture as an explicitly labelled fallback for existing tests, and fail closed when Dispatch is unavailable or the assignment changed. Then extend `tests/sample_sheltering_flow.py` from the separate pending request to one required-care group with an approved plan, transport, reservation and publication.
