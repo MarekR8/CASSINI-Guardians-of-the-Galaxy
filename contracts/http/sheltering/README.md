@@ -137,6 +137,8 @@ Reads need an explicit `incidentId` that matches the account, except `allocation
 
 `shelter-availability` contains no personal data and stays open. `assignment-reader` is Routing's service account and gives no access to reception. Set its token as `Sheltering__ReadToken` on Routing. Without a valid token, Routing cannot verify a hold: it publishes nothing and the booking stays `PendingPublication`.
 
+Before it publishes, `reconcile-shelter-instruction` checks an assignment's `groupPlanRef` again, with the same codes as a booking: `422 GroupPlanNotFound`, `409 GroupPlanChanged`, `422 GroupPlanReviewRequired`, `422 CaseNotInGroupPlan` or `503 GroupingUnavailable`. The hold stays and the booking remains `PendingPublication`. A withdrawal does not need the plan.
+
 Set Routing's publication credential together with the accounts (see the [Routing contract](../routing/README.md#shelter-instruction-publication-sh-t06)). Without it, a direct call to Routing bypasses these command and read checks. If Routing refuses Sheltering's credential, `reconcile-shelter-instruction` returns `503 RoutingAccessDenied` and nothing is published or withdrawn. `shelter-instruction` then reports `PublicationUnknown` with that reason.
 
 Admissions and departures record the reporting `operatorId`.

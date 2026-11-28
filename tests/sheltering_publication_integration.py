@@ -14,7 +14,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sheltering_reservations_integration import (AT, CLEAR_BY, EXPIRES, INCIDENT, LEG, Client, reserve, target, use_fixtures)
+from sheltering_reservations_integration import (AT, CLEAR_BY, EXPIRES, INCIDENT, LEG, Client, reserve,
+                                                target, setup_group, use_fixtures)
 from offline_demo import ARTIFACTS, build, start_services
 
 CASE = "case-31"
@@ -309,6 +310,38 @@ def wrong_service_credential(base, tokens, version):
         "PublicationUnknown", "RoutingAccessDenied", None), unknown
 
 
+def group_plan_review(client):
+    """A plan that goes under review after the booking blocks publication; the hold itself stays."""
+    plan = setup_group(client)
+    party = ["case-15", "case-16"]
+    for case_id in party:
+        client.command("open-shelter-assignment", {
+            "commandId": "open-" + case_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
+            "needs": {"places": 1, "accessiblePlaces": 1}, "groupPlanRef": plan})
+    client.configure("shelter-b", "b-for-party", resources={"places": 4, "accessiblePlaces": 2, "intakePerHour": 3})
+    option = client.candidates(party, mode="driving", groupId="group-household", groupRevision=3,
+                               transportId="transport-demo-north")["candidates"][0]
+    _, booked = reserve(client, "book-party", option["shelterId"], option["shelterVersion"],
+                        [target(client.assignment(case_id), option["route"]) for case_id in party], plan)
+    held = {item["caseId"]: item for item in booked["assignments"]}
+
+    def publish(case_id, command_id, expected=200, code=None):
+        return client.command("reconcile-shelter-instruction", {
+            "commandId": command_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
+            "expectedAssignmentVersion": held[case_id]["version"]}, expected, code)
+
+    assert publish("case-15", "publish-approved")["state"] == "Current"
+    events = route_outbox(client)
+    flagged = client.call("management/commands/flag-travel-plan-for-review", {
+        "commandId": "flag-plan", "incidentId": INCIDENT, "groupId": plan["groupId"],
+        "planRevision": plan["planRevision"], "reason": "CaregiverUnavailable", "evidenceRef": "synthetic-care-report"})
+    assert flagged["status"] == "ReviewRequired", flagged
+    group = client.call(f"management/queries/evacuation-groups/{plan['groupId']}?incidentId={INCIDENT}")
+    assert group["groupRevision"] == 3, "the review alone does not change the group revision that Routing checks"
+    publish("case-16", "publish-under-review", 422, "GroupPlanReviewRequired")
+    assert route_outbox(client) == events and client.assignment("case-16") == held["case-16"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5880)
@@ -353,11 +386,15 @@ def main():
                 assert instruction(coordinator)["state"] == "PendingPublication" and route_events(service) == events
         finally:
             del os.environ["Sheltering__ReadToken"]
+    with TemporaryDirectory(prefix="sheltering-plan-review-", dir=ARTIFACTS) as directory:
+        with start_services(args.port, Path(directory), sheltering=True) as base:
+            group_plan_review(Client(base, token=SERVICE_TOKEN))
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
           "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
           "incident's coordinator changed assignments and instructions, Routing accepted only Sheltering's "
-          "service credential, and each account read only its own scope.")
+          "service credential, each account read only its own scope and a plan "
+          "under review blocked publication.")
 
 
 if __name__ == "__main__":

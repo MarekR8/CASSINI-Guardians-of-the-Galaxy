@@ -40,7 +40,7 @@ internal static class InstructionStates
 /// nothing. The command ID goes to Routing unchanged, so a retry after an unknown outcome finds Routing's receipt
 /// or the instruction it already committed instead of creating a second route version.
 /// </summary>
-internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient routing)
+internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient routing, GroupingClient grouping)
 {
     internal async Task<ShelterInstruction> Get(string? incidentId, string? caseId, string? legId, OperatorIdentity? caller,
         CancellationToken cancellation)
@@ -76,6 +76,10 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
         {
             case InstructionStates.PendingPublication:
                 var hold = assignment.Reservation!;
+                // The plan may have changed since the booking, and a review does not change the group revision that
+                // Routing checks. Withdrawals never depend on the plan.
+                if (assignment.GroupPlanRef is { } plan)
+                    AllocationCommands.RequirePlan(await grouping.GetPlan(plan, cancellation), plan, [assignment.CaseId]);
                 // Propose again: the hold's route may have changed since booking; only an eligible arrival is published.
                 var proposal = await routing.CheckShelterRoute(reference, hold.ShelterId, hold.Route.Query!, null, cancellation);
                 if (!proposal.Eligible)

@@ -159,6 +159,20 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - CI on `90e323f` (checkpoint 12): all 11 jobs passed in both the `push` and `pull_request` runs, including the images and e2e jobs. PR #37 is open, has no conflicts with `develop` and needs a reviewer's approval.
 - Working rule: record each CI result here as soon as it is known. Commits that only record a CI result are not recorded again.
 
+## Checkpoint 13 — the group plan is checked again at publication
+
+- Confirmed defect, reproduced before the fix: after a booking, the plan was flagged (`ReviewRequired`, caregiver unavailable). `reconcile-shelter-instruction` still published the route for `case-16`. The flag does not change `groupRevision`, so Routing's check could not see it. This broke INV-09 and INV-11.
+- The publication now makes the same plan check as a booking (`AllocationCommands.RequirePlan`). If Grouping is unavailable, nothing is published. The hold stays. Withdrawals do not need the plan. No DTO or stored data changed.
+- `tests/sheltering_publication_integration.py` (standard CI) has a new phase on fresh state: an approved plan publishes `case-15`, then a flagged plan blocks `case-16`. It also checks that no event is added and the hold stays the same. Transport and people are synthetic.
+- Local, all passed: full build with 0 warnings; publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping and the board tests. RabbitMQ, PostgreSQL, Docker images and `tests/e2e` were not rerun locally. CI for this checkpoint is recorded below once it finishes.
+- Still open: a plan flagged after publication does not withdraw a route that is already `Current`. It needs an explicit coordinator decision or an event-driven withdrawal. A transport window still comes only from the synthetic fixture.
+
 ## Next step
 
-Connect the approved group plan and Dispatch transport to the same-state reservation chain. First agree the contract: which Dispatch read gives a transport window for the cases, origin, Situation revision and accessibility that `destination-route` now takes from the synthetic `TransportWindow` fixture. Keep the fixture as an explicitly labelled fallback for existing tests, and fail closed when Dispatch is unavailable or the assignment changed. Then extend `tests/sample_sheltering_flow.py` from the separate pending request to one required-care group with an approved plan, transport, reservation and publication.
+Add a transport window owned by Dispatch. Today an assignment covers one request and one person, with no seats or pickup window.
+
+1. Dispatch command `confirm-transport` for an `Acknowledged` assignment. It names the incident, the cases, confirmed seats and step-free access, and `observedAt`, `departsFrom`, `departsBefore`, `arrivesBefore`. Check with Management that the cases are in the incident, at the pickup node and not evacuated. Check the approach and outbound times and the seats (INV-08). Lock the passengers' requests so no other unit can take them, and free them on cancellation. A replan drops the confirmed window.
+2. Dispatch query `transport-window?transportId=`. It returns only an active window whose route is still valid, and fails closed otherwise.
+3. Routing reads this window when the ID is not in the fixture. It also requires the same exit and the current Situation revision. Keep evidence IDs for fixture windows unchanged, and label each window's mode.
+
+Then extend `tests/sample_sheltering_flow.py` to one required-care group with an approved plan, transport, reservation and publication.
