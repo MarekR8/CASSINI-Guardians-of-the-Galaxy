@@ -14,6 +14,9 @@ internal sealed record ShelterAvailabilityCatalog(int? Revision, int? SituationR
     JsonElement[]? Shelters);
 internal sealed record DestinationCatalog(string IncidentId, int SituationRevision, DateTimeOffset At,
     int AssemblyPointRevision, int ShelterRevision, JsonElement[] AssemblyPoints, JsonElement[] Shelters);
+internal sealed record TransportStatus(
+    string? TransportId, string? Status, string? Reason, string? Exit, string[]? CaseIds,
+    DateTimeOffset? DepartsFrom, DateTimeOffset? DepartsBefore, DateTimeOffset? ArrivesBefore);
 internal sealed record ShelterAssignmentResponse(OwnedShelterAssignment? Assignment);
 internal sealed record OwnedShelterAssignment(string IncidentId, string CaseId, string LegId, int Version,
     string Status, OwnedShelterHold? Reservation);
@@ -100,6 +103,20 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
         if (window.TransportId != transportId || window.Exit is not { Length: > 0 } || window.CaseIds is not { Length: > 0 })
             throw Unavailable(code);
         return window with { Source = TransportWindow.Dispatch };
+    }
+
+    /// <summary>The state of a transport in Dispatch, or null when Dispatch does not know it.</summary>
+    internal async Task<TransportStatus?> ReadTransportStatus(string transportId, CancellationToken cancellation)
+    {
+        const string code = "TransportEvidenceUnavailable";
+        if (sources.Dispatch is null)
+            throw Unavailable(code);
+        var status = await ReadResponse<TransportStatus>(
+            new Uri(sources.Dispatch, $"queries/transport-status?transportId={Uri.EscapeDataString(transportId)}"),
+            cancellation, code, notFoundCode: "TransportNotFound");
+        if (status is not null && (status.TransportId != transportId || status.Status is not ("Confirmed" or "Completed" or "Lost")))
+            throw Unavailable(code);
+        return status;
     }
 
     internal Task<TravelSubject> ReadSubject(string incidentId, string? groupId, CancellationToken cancellation)

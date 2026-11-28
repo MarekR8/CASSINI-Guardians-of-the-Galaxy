@@ -50,11 +50,11 @@ def care_pair(client, group, evidence):
     assert {item["shelterId"]: item["reason"] for item in unconfirmed["rejected"]} == {
         "shelter-a": "TransportWindowUnavailable", "shelter-b": "TransportWindowUnavailable"}, unconfirmed
 
-    def confirm(command_id, assignment):
+    def confirm(command_id, assignment, departs_before="2026-11-27T19:45:00Z"):
         return dispatch("confirm-transport", command_id, assignmentId=assignment["assignmentId"],
                         expectedVersion=assignment["version"], incidentId=INCIDENT, caseIds=party, seats=2,
                         stepFree=True, observedAt="2026-11-27T19:30:00Z", departsFrom="2026-11-27T19:41:00Z",
-                        departsBefore="2026-11-27T19:45:00Z", arrivesBefore="2026-11-27T19:52:00Z",
+                        departsBefore=departs_before, arrivesBefore="2026-11-27T19:52:00Z",
                         evidenceRef="synthetic-transport-operator")
 
     unit = confirm("flow-confirm-pair", unit)
@@ -72,15 +72,26 @@ def care_pair(client, group, evidence):
             "commandId": command_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
             "expectedAssignmentVersion": held[case_id]["version"]}, expected, code)
 
+    def guidance(case_id):
+        view = client.query("sheltering/queries/shelter-instruction", {"incidentId": INCIDENT, "caseId": case_id, "legId": LEG})
+        return view["state"], view["reason"]
+
     assert publish("case-15", "flow-publish-15")["state"] == "Current"
     # A replan removes the confirmed window, so the other person's route waits for a new confirmation.
     unit = dispatch("replan", "flow-replan-pair", assignmentId=unit["assignmentId"], expectedVersion=unit["version"],
                     confirmedStartNode="exit-east")
     assert unit["transport"] is None and requests()["case-16"]["state"] == "Open", unit
+    assert guidance("case-15") == ("ReviewRequired", "TransportWindowRemoved"), guidance("case-15")
     publish("case-16", "flow-publish-16", 422, "RouteIneligible")
     assert client.assignment("case-16") == held["case-16"], "the refused publication keeps the hold"
     unit = confirm("flow-reconfirm-pair", unit)
+    assert guidance("case-15") == ("Current", None), "the same confirmed window supports the route again"
     assert publish("case-16", "flow-publish-16")["state"] == "Current"
+    # A different window does not support the published routes. Confirming the original one does.
+    unit = confirm("flow-change-pair", unit, "2026-11-27T19:44:00Z")
+    for case_id in party:
+        assert guidance(case_id) == ("ReviewRequired", "TransportWindowChanged"), (case_id, guidance(case_id))
+    unit = confirm("flow-restore-pair", unit)
 
     # Pickup and the end of the transport task are not an admission or a confirmed exit.
     for step in ("arrive", "pickup", "complete"):
@@ -89,6 +100,7 @@ def care_pair(client, group, evidence):
     assert {item["state"] for item in requests().values()} == {"Completed"}
     for case_id in party:
         assert client.assignment(case_id)["status"] == "Reserved"
+        assert guidance(case_id) == ("Current", None), "a completed trip is not a lost one"
         assert client.call("management/queries/cases/" + case_id)["progress"] != "ExitConfirmed"
     assert client.reception("shelter-b")["counters"]["present"]["people"] == 0
 

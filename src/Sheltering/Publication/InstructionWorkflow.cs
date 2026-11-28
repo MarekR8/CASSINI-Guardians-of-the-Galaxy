@@ -20,7 +20,7 @@ internal static class InstructionStates
     internal const string NoInstruction = "NoInstruction";
     internal const string PendingPublication = "PendingPublication";
     internal const string Current = "Current";
-    // Still published for this hold, but its approved group plan no longer supports it. Never shown as current.
+    // Still published for this hold, but its group plan or transport no longer supports it. Never shown as current.
     internal const string ReviewRequired = "ReviewRequired";
     internal const string WithdrawalPending = "WithdrawalPending";
     internal const string Withdrawn = "Withdrawn";
@@ -128,35 +128,61 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
     }
 
     /// <summary>
-    /// Adds the current group plan to the owners' facts. A published route whose plan was flagged, replaced or removed
-    /// needs review; if the plan cannot be read, the state is unknown. This only reads. The coordinator withdraws.
+    /// Adds the current group plan and transport to the owners' facts. A published route needs review when its plan was
+    /// flagged, replaced or removed, or when its transport was lost or changed. If either cannot be read, the state is
+    /// unknown. A known loss is reported first. This only reads. The coordinator withdraws.
     /// </summary>
     private async Task<ShelterInstruction> Evaluate(ShelterAssignment assignment, RouteInstructionView instruction,
         CancellationToken cancellation)
     {
         var view = View(assignment, instruction);
-        if (view.State != InstructionStates.Current || assignment.GroupPlanRef is not { } reference)
+        if (view.State != InstructionStates.Current)
             return view;
 
-        ApprovedPlan? plan;
-        try
+        string? unknown = null;
+        foreach (var check in new Func<ShelterAssignment, CancellationToken, Task<string?>>[] { PlanProblem, TransportProblem })
         {
-            plan = await grouping.GetPlan(reference, cancellation);
+            try
+            {
+                if (await check(assignment, cancellation) is { } problem)
+                    return view with { State = InstructionStates.ReviewRequired, Reason = problem };
+            }
+            catch (SiteCatalogError error) when (error.Status == 503)
+            {
+                unknown ??= error.Code;
+            }
         }
-        catch (SiteCatalogError error) when (error.Status == 503)
-        {
-            return view with { State = InstructionStates.PublicationUnknown, Reason = error.Code };
-        }
+        return unknown is null ? view : view with { State = InstructionStates.PublicationUnknown, Reason = unknown };
+    }
+
+    private async Task<string?> PlanProblem(ShelterAssignment assignment, CancellationToken cancellation)
+    {
+        if (assignment.GroupPlanRef is not { } reference)
+            return null;
+        var plan = await grouping.GetPlan(reference, cancellation);
         try
         {
             AllocationCommands.RequirePlan(plan is { OnlyCaseProgress: true } ? plan with { Status = "Approved" } : plan,
                 reference, [assignment.CaseId]);
-            return view;
+            return null;
         }
         catch (SiteCatalogError error)
         {
-            return view with { State = InstructionStates.ReviewRequired, Reason = error.Code };
+            return error.Code;
         }
+    }
+
+    private async Task<string?> TransportProblem(ShelterAssignment assignment, CancellationToken cancellation)
+    {
+        if (assignment.Reservation?.Route.Query?.TransportId is null)
+            return null;
+        var transport = await routing.GetTransport(assignment.Ref.Key, cancellation);
+        return transport.Status switch
+        {
+            "Confirmed" or "Completed" or "NotTracked" => null,
+            "Lost" => transport.Reason ?? "TransportWindowRemoved",
+            _ => throw RoutingClient.Unavailable(),
+        };
     }
 
     private static ShelterInstruction View(ShelterAssignment assignment, RouteInstructionView instruction)

@@ -6,6 +6,7 @@ Dispatch owns the vehicle, its passengers and the pickup window. Routing reads t
 | --- | --- |
 | `POST /commands/confirm-transport` | The transport operator confirms one vehicle for the whole party of an assignment, after the unit accepts the task (`Acknowledged`) and before pickup (up to `AtPickup`). Returns the assignment with `transport` and `passengerRequestIds`. |
 | `GET /queries/transport-window?transportId` | The confirmed window of an assignment in state `Acknowledged`, `AtPickup` or `PickupConfirmed`. Reads only Dispatch's own state. |
+| `GET /queries/transport-status?transportId` | Tells a finished trip from a lost one. `status` is `Confirmed`, `Completed` or `Lost`. For `Lost`, `reason` is `TransportCancelled` or `TransportWindowRemoved` (never confirmed, or removed by a replan, even if the trip was completed later). The other two include the confirmed exit, cases and times. An unknown ID returns `404 TransportNotFound`. |
 
 The `transportId` is the assignment ID. The command takes `commandId`, `assignmentId`, `expectedVersion`, `incidentId`, `caseIds` (including the assignment's own case), `seats`, `stepFree`, `observedAt`, `departsFrom`, `departsBefore`, `arrivesBefore` and `evidenceRef`. A retry with the same content returns the stored receipt. Different content with the same `commandId` returns `409 CommandIdConflict`.
 

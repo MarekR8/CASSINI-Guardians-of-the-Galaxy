@@ -34,9 +34,31 @@ internal sealed record WithdrawRouteCommand(
     string? CommandId, string? CorrelationId, RouteSubject? Subject, int? ExpectedVersion, int? RouteVersion,
     string? ReasonCode, string? EvidenceRef);
 
+/// <summary>The Dispatch window a route was published with, kept to detect a lost or changed one.</summary>
+internal sealed record PublishedTransport(
+    string TransportId, string Exit, string[] CaseIds, DateTimeOffset DepartsFrom, DateTimeOffset DepartsBefore,
+    DateTimeOffset ArrivesBefore)
+{
+    internal static PublishedTransport? From(TransportWindow? window) =>
+        window is { Source: TransportWindow.Dispatch, Exit: { } exit }
+            ? new(window.TransportId, exit, window.CaseIds, window.DepartsFrom, window.DepartsBefore, window.ArrivesBefore)
+            : null;
+
+    internal bool Matches(TransportStatus status) => status.Exit == Exit && status.DepartsFrom == DepartsFrom &&
+        status.DepartsBefore == DepartsBefore && status.ArrivesBefore == ArrivesBefore && status.CaseIds is { } cases &&
+        cases.Order(StringComparer.Ordinal).SequenceEqual(CaseIds.Order(StringComparer.Ordinal));
+}
+
+/// <summary>
+/// <c>NotTracked</c>: nothing is published, or the route has no Dispatch window (no transport, a synthetic fixture
+/// window, or a route published before windows were stored).
+/// </summary>
+internal sealed record RouteTransport(string Status, string? Reason = null, string? TransportId = null);
+
 internal sealed record CurrentRoute(
     int RouteVersion, string EvidenceId, DestinationRef Destination, ShelterAssignmentRef Assignment, long SituationRevision,
-    ArrivalWindow ArrivalWindow, DateTimeOffset ValidUntil, DateTimeOffset PublishedAt, string CommandId);
+    ArrivalWindow ArrivalWindow, DateTimeOffset ValidUntil, DateTimeOffset PublishedAt, string CommandId,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PublishedTransport? Transport = null);
 
 internal sealed record RouteWithdrawal(
     int RouteVersion, string ReasonCode, string? EvidenceRef, string? ReservationId, DateTimeOffset WithdrawnAt, string CommandId);
@@ -85,6 +107,21 @@ internal sealed class RouteInstructionStore(CatalogStore<RouteInstruction> store
         return Read().Items.GetValueOrDefault(valid.Key) ?? new(valid.Kind!, valid.Id!, 0, null, null);
     }
 
+    /// <summary>Compares the window of the current route with Dispatch. This never changes the instruction.</summary>
+    internal async Task<RouteTransport> GetTransport(RouteSubject? subject, DestinationQueries destinations,
+        CancellationToken cancellation)
+    {
+        if (Get(subject).Current?.Transport is not { } published)
+            return new("NotTracked");
+        var status = await destinations.ReadTransportStatus(published.TransportId, cancellation);
+        if (status is null)
+            return new("Lost", "TransportNotFound", published.TransportId);
+        if (status.Status == "Lost")
+            return new("Lost", status.Reason ?? "TransportWindowRemoved", published.TransportId);
+        return published.Matches(status) ? new(status.Status!, null, published.TransportId)
+            : new("Lost", "TransportWindowChanged", published.TransportId);
+    }
+
     internal InstructionOutboxEntry[] Outbox(long after) =>
         Read().Journal.Outbox.Where(entry => entry.Sequence > after).ToArray();
 
@@ -123,7 +160,8 @@ internal sealed class RouteInstructionStore(CatalogStore<RouteInstruction> store
         return Commit(command.CommandId!, command, subject, command.ExpectedVersion!.Value, (current, version, now) =>
         {
             var route = new CurrentRoute(current.LastRouteVersion + 1, evidenceId, checkedRoute.Destination, assignment,
-                checkedRoute.SituationRevision, arrival, validUntil, now, command.CommandId!);
+                checkedRoute.SituationRevision, arrival, validUntil, now, command.CommandId!,
+                PublishedTransport.From(checkedRoute.Transport));
             var events = new List<IntegrationEvent>();
             var withdrawal = current.LastWithdrawal;
             if (current.Current is { } superseded)
