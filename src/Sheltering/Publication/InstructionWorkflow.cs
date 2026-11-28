@@ -20,6 +20,8 @@ internal static class InstructionStates
     internal const string NoInstruction = "NoInstruction";
     internal const string PendingPublication = "PendingPublication";
     internal const string Current = "Current";
+    // Still published for this hold, but its approved group plan no longer supports it. Never shown as current.
+    internal const string ReviewRequired = "ReviewRequired";
     internal const string WithdrawalPending = "WithdrawalPending";
     internal const string Withdrawn = "Withdrawn";
     internal const string PublicationUnknown = "PublicationUnknown";
@@ -51,7 +53,7 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
         OperatorDirectory.RequireCase(caller, assignment.Reservation?.ShelterId);
         try
         {
-            return View(assignment, await routing.GetInstruction(assignment.Ref.Key, cancellation));
+            return await Evaluate(assignment, await routing.GetInstruction(assignment.Ref.Key, cancellation), cancellation);
         }
         catch (SiteCatalogError error) when (error.Status == 503)
         {
@@ -72,7 +74,11 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
 
         var instruction = await routing.GetInstruction(reference.Key, cancellation);
         var subject = new { kind = "shelter-assignment", id = reference.Key };
-        switch (View(assignment, instruction).State)
+        var view = await Evaluate(assignment, instruction, cancellation);
+        // A withdrawal under review keeps the hold, so the leg is pending again. A retry must not publish it.
+        if (instruction.Current is null && instruction.LastWithdrawal?.CommandId == command.CommandId)
+            return view;
+        switch (view.State)
         {
             case InstructionStates.PendingPublication:
                 var hold = assignment.Reservation!;
@@ -99,25 +105,58 @@ internal sealed class InstructionWorkflow(AllocationStore store, RoutingClient r
                     route = new { proposal.Evidence!.EvidenceId, query = hold.Route.Query },
                 }, cancellation);
                 break;
-            case InstructionStates.WithdrawalPending:
+            case InstructionStates.WithdrawalPending or InstructionStates.ReviewRequired:
                 instruction = await routing.Withdraw(new
                 {
                     commandId = command.CommandId, correlationId = command.CorrelationId, subject,
                     expectedVersion = instruction.AggregateVersion, routeVersion = instruction.Current!.RouteVersion,
-                    reasonCode = assignment.Status == AssignmentStatus.Admitted ? "ArrivedAtShelter"
+                    reasonCode = view.State == InstructionStates.ReviewRequired ? view.Reason
+                        : assignment.Status == AssignmentStatus.Admitted ? "ArrivedAtShelter"
                         : assignment.Withdrawn?.Reason ?? "AssignmentChanged",
                     evidenceRef = assignment.Withdrawn?.EvidenceRef,
                 }, cancellation);
                 break;
             default:
-                return View(assignment, instruction);
+                return view;
         }
 
         // The assignment may have moved on while Routing committed; the caller then reconciles again.
         var latest = Find(reference);
         if (latest.Version != assignment.Version)
             throw new SiteCatalogError(409, "AssignmentChanged", "The assignment changed during publication. Reconcile again.");
-        return View(latest, instruction);
+        return await Evaluate(latest, instruction, cancellation);
+    }
+
+    /// <summary>
+    /// Adds the current group plan to the owners' facts. A published route whose plan was flagged, replaced or removed
+    /// needs review; if the plan cannot be read, the state is unknown. This only reads. The coordinator withdraws.
+    /// </summary>
+    private async Task<ShelterInstruction> Evaluate(ShelterAssignment assignment, RouteInstructionView instruction,
+        CancellationToken cancellation)
+    {
+        var view = View(assignment, instruction);
+        if (view.State != InstructionStates.Current || assignment.GroupPlanRef is not { } reference)
+            return view;
+
+        ApprovedPlan? plan;
+        try
+        {
+            plan = await grouping.GetPlan(reference, cancellation);
+        }
+        catch (SiteCatalogError error) when (error.Status == 503)
+        {
+            return view with { State = InstructionStates.PublicationUnknown, Reason = error.Code };
+        }
+        try
+        {
+            AllocationCommands.RequirePlan(plan is { OnlyCaseProgress: true } ? plan with { Status = "Approved" } : plan,
+                reference, [assignment.CaseId]);
+            return view;
+        }
+        catch (SiteCatalogError error)
+        {
+            return view with { State = InstructionStates.ReviewRequired, Reason = error.Code };
+        }
     }
 
     private static ShelterInstruction View(ShelterAssignment assignment, RouteInstructionView instruction)

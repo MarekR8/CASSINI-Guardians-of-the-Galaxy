@@ -138,6 +138,18 @@ def journey(page, base, tokens, shots):
     expect(rows).to_have_count(sum(1 for item in expected.values()
                                    if (item["reservation"] or {}).get("shelterId") == other))
 
+    # A flagged group plan: the route is still published, but the panel no longer shows it as current.
+    plan = expected[reserved_case]["groupPlanRef"]
+    client.call("management/commands/flag-travel-plan-for-review", {
+        "commandId": "browser-flag-plan", "incidentId": INCIDENT, "groupId": plan["groupId"],
+        "planRevision": plan["planRevision"], "reason": "CaregiverUnavailable", "evidenceRef": "synthetic-care-report"})
+    use_token("coordinator-42")
+    expect(published).to_have_attribute("data-instruction", "ReviewRequired")
+    expect(published).to_contain_text("wymaga przeglądu · GroupPlanReviewRequired")
+    expect(published).not_to_contain_text("opublikowana")
+    expect(published.locator("button")).to_have_text("Wycofaj trasę")
+    shot("4-plan-review")
+
     # Operator of the reserved shelter: admits the reserved person (a partial arrival) and sees them counted once.
     present = client.call(f"sheltering/queries/shelter-assignments?incidentId={INCIDENT}")  # unchanged so far
     before = sum(1 for item in present["assignments"]
@@ -163,7 +175,7 @@ def journey(page, base, tokens, shots):
     published.locator("button", has_text="Wycofaj trasę").click()
     expect(published).to_have_attribute("data-instruction", "Withdrawn")
     expect(published).to_have_text("wycofana · ArrivedAtShelter (trasa 1)")
-    shot("4-operator-b")
+    shot("5-operator-b")
     # Clearing the token removes the personal rows.
     page.click("#sheltering-token-clear")
     expect(table).to_contain_text("Podaj token")

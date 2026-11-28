@@ -205,6 +205,22 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 
 - CI on `34d0798` (checkpoint 15): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
 
+## Checkpoint 16 — a published route whose group plan is lost
+
+- Confirmed defects, both reproduced before the fix: a published route still read as `Current` after its plan was flagged, and when Grouping could not confirm the plan.
+- `shelter-instruction` has a new state, `ReviewRequired`. The route is still published for this hold, but the plan was flagged, replaced or removed. `reason` is the plan check's code. If Grouping cannot be read, the state is `PublicationUnknown` with `GroupingUnavailable`, and the published route stays in `instruction`. Queries change nothing.
+- Ordinary movement is not a lost plan. Grouping computes `CaseVersionChanged` when a member's case changes, for example after a position report, without storing a flag. It still blocks a new publication, but not a route that is already published. A stored flag (`RouteEvidenceInvalidated`) always counts, even with the same reason text.
+- `reconcile-shelter-instruction` withdraws a `ReviewRequired` route with that reason and keeps the hold, so the leg becomes `PendingPublication`. A retry with the same `commandId` returns the same state and cannot publish. For this, `lastWithdrawal` now includes Routing's `commandId` (an added field). The first-leg code did not change.
+- The panel shows "wymaga przeglądu · powód" with **Wycofaj trasę**, and never "opublikowana". The contract, the example and `docs/offline-demo.md` are updated.
+- `tests/sheltering_publication_integration.py` (standard CI) covers movement, unavailable Grouping on the query and the command, the flag, repeated reads, the withdrawal and its retry, the kept hold and the blocked new publication. `tests/sheltering_browser.py` covers the panel. All data is synthetic.
+- Local, all passed: builds with 0 warnings; publication, browser, `offline_demo.py --test` (with both sample journeys), `--sheltering --test`, reservations, Dispatch transport, destination routing, Grouping, the board tests, and the events test on RabbitMQ 4.4 with fresh PostgreSQL 17. Images and `tests/e2e` were not rerun locally. CI for this checkpoint is recorded below once it finishes.
+- Still open:
+  - A lost Dispatch window still leaves a published route `Current`.
+  - The event-driven board (live bus) shows publication facts only and does not check the plan. This is documented in the contract.
+  - `CaseVersionChanged` does not say what changed, so a changed care or mobility need looks like movement until someone flags the plan.
+  - A replaced or removed plan uses the same code as the flag, but only the flag has an integration test for a published route.
+  - The withdrawal event carries the reason code but not the plan's review evidence.
+
 ## Next step
 
-Handle routes that are already published when their evidence is lost. For a `Current` instruction whose group plan is under review, or whose Dispatch window was removed, decide and document a visible state. A reservation must not be shown as valid guidance. Start with a failing test: in the pair flow, `case-15` stays `Current` after the replan. Keep queries read-only, use the existing coordinator withdrawal, and never block a safe first leg. If this needs a new instruction state, update the contract, examples, board and panel in the same checkpoint.
+Handle a lost Dispatch transport window for a published route. `transport-window` returns the same `404` whether the trip was completed or the window was removed. First give these cases different codes: completed is normal, while a cancelled trip or a window removed by a replan is a loss. Keep Routing's handling of a missing window compatible. Then let Routing, which owns transport evidence, report the status of a published route's transport, with fixture windows kept separate. `shelter-instruction` should show `ReviewRequired` only for a real loss, and `PublicationUnknown` when Dispatch or Routing cannot answer. Start with a failing test in the default pair flow: after the replan, `case-15` still reads as `Current`. A completed trip must not cause a review.
