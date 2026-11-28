@@ -264,7 +264,7 @@ def exercise_shelters(graph, people, source=None):
         "sheltersVersion": shelter_file.SHELTERS_VERSION,
         "scenario": graph.document["scenario"],
         "provenance": {
-            "source": "experiments/routing/prepare_inputs.py", "mode": "synthetic",
+            "source": "demo/routing/prepare_inputs.py", "mode": "synthetic",
             "preparedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "note": ("Exercise shelters on dry nodes 300-1500 m behind the observed flood edge, with at most "
                      f"{MAX_HAZARD_SHARE:.0%} hazard nodes within {SURROUNDING_METRES} m and at least "
