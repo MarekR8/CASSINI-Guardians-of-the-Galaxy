@@ -125,6 +125,9 @@ app.MapPost("/commands/confirm-shelter-departure", (ConfirmShelterDepartureComma
     OperatorDirectory operators, HttpContext context) => handler.ConfirmDeparture(command, operators.Authenticate(context)));
 
 // SH-T04 allocation (SH-W4): reads never mutate state; every write commits assignments and shelter holds together.
+// With Sheltering:OperatorsFile, these writes and the SH-T06 publication need a coordinator of every referenced incident.
+var coordinatorCommands = app.MapGroup("")
+    .AddEndpointFilter(app.Services.GetRequiredService<OperatorDirectory>().RequireCoordinator);
 app.MapGet("/queries/shelter-assignment", (string? incidentId, string? caseId, string? legId, AllocationQueries handler) =>
     handler.GetAssignment(incidentId, caseId, legId));
 app.MapGet("/queries/shelter-assignments", (string? incidentId, AllocationQueries handler) => handler.GetAssignments(incidentId));
@@ -133,20 +136,20 @@ app.MapGet("/queries/shelter-candidates", ([AsParameters] CandidateRequest reque
 app.MapGet("/queries/allocation-outbox", (long? after, AllocationQueries handler) => handler.GetOutbox(after));
 app.MapGet("/queries/allocation-evidence", (string? incidentId, string? caseId, string? legId, AllocationQueries handler) =>
     handler.GetEvidence(incidentId, caseId, legId));
-app.MapPost("/commands/open-shelter-assignment", (OpenShelterAssignmentCommand command, AllocationCommands handler,
+coordinatorCommands.MapPost("/commands/open-shelter-assignment", (OpenShelterAssignmentCommand command, AllocationCommands handler,
     CancellationToken cancellation) => handler.Open(command, cancellation));
-app.MapPost("/commands/reserve-shelter-places", (ReserveShelterPlacesCommand command, AllocationCommands handler,
+coordinatorCommands.MapPost("/commands/reserve-shelter-places", (ReserveShelterPlacesCommand command, AllocationCommands handler,
     CancellationToken cancellation) => handler.Reserve(command, cancellation));
-app.MapPost("/commands/reassign-shelter-places", (ReassignShelterPlacesCommand command, AllocationCommands handler,
+coordinatorCommands.MapPost("/commands/reassign-shelter-places", (ReassignShelterPlacesCommand command, AllocationCommands handler,
     CancellationToken cancellation) => handler.Reassign(command, cancellation));
-app.MapPost("/commands/invalidate-shelter-assignment", (InvalidateShelterAssignmentCommand command,
+coordinatorCommands.MapPost("/commands/invalidate-shelter-assignment", (InvalidateShelterAssignmentCommand command,
     AllocationCommands handler, CancellationToken cancellation) => handler.Invalidate(command, cancellation));
-app.MapPost("/commands/release-shelter-reservation", (ReleaseShelterReservationCommand command,
+coordinatorCommands.MapPost("/commands/release-shelter-reservation", (ReleaseShelterReservationCommand command,
     AllocationCommands handler, CancellationToken cancellation) => handler.Release(command, cancellation));
 // SH-T06 publication: a committed booking is published through Routing as a separate, retryable step.
 app.MapGet("/queries/shelter-instruction", (string? incidentId, string? caseId, string? legId, InstructionWorkflow handler,
     CancellationToken cancellation) => handler.Get(incidentId, caseId, legId, cancellation));
-app.MapPost("/commands/reconcile-shelter-instruction", (ReconcileShelterInstructionCommand command,
+coordinatorCommands.MapPost("/commands/reconcile-shelter-instruction", (ReconcileShelterInstructionCommand command,
     InstructionWorkflow handler, CancellationToken cancellation) => handler.Reconcile(command, cancellation));
 if (liveBus)
     app.MapGet("/queries/shelter-instruction-board", (string? incidentId, InstructionBoard board, AllocationStore store,

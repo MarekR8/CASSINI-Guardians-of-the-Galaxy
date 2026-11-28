@@ -116,13 +116,15 @@ These examples use the [hold fixture](../../../data/demo/sheltering/sample-holds
 
 ### Operator scope and transfers (SH-T05 Stage B)
 
-When `Sheltering:OperatorsFile` is set, the reception commands and queries require `Authorization: Bearer <token>`. The Gateway forwards the header. Each account in the file has `operatorId`, `role` (`shelter-operator` or `coordinator`), `incidentId`, `shelterIds` and `tokenSha256`. Only the hash is stored. `scripts/offline_demo.py` writes random exercise tokens into the temporary state directory.
+When `Sheltering:OperatorsFile` is set, the reception commands and queries, the allocation commands and `reconcile-shelter-instruction` require `Authorization: Bearer <token>`. The Gateway forwards the header. Each account in the file has `operatorId`, `role` (`shelter-operator` or `coordinator`), `incidentId`, `shelterIds` and `tokenSha256`. Only the hash is stored. `scripts/offline_demo.py` writes random exercise tokens into the temporary state directory.
 
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `AuthenticationRequired` | 401 | No token, or a token that matches no account |
-| `RoleNotPermitted` | 403 | Only a shelter operator reports admissions and departures. A coordinator reads. |
+| `RoleNotPermitted` | 403 | Only a shelter operator reports admissions and departures. Only a coordinator opens, reserves, reassigns, invalidates and releases assignments and reconciles instructions. |
 | `ShelterNotAssigned`, `IncidentNotAssigned` | 403 | Outside the account's shelters or incident |
+
+A coordinator command is refused when any incident it refers to, including each person in a batch and the `groupPlanRef`, is outside the account. The check runs before the receipt lookup, so a retry needs the same authority. Allocation and instruction queries do not check these accounts yet. `configure-shelter` uses `SiteCatalog:AccessMode` instead.
 
 Admissions and departures record the reporting `operatorId`.
 

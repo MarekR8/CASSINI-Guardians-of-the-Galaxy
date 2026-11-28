@@ -138,7 +138,7 @@ Każda kolumna tabeli pochodzi od innego właściciela:
 
 Wycofany przydział zawsze ma etykietę „wycofana”. Gdy odczyt się nie powiedzie albo Situation ma nowszą rewizję niż ta, przy której sprawdzono schronienia, panel podaje czas i rewizję ostatniego spójnego odczytu. Rezerwacje i opublikowane trasy oznacza wtedy jako „ostatnio … (niepotwierdzone)” i ukrywa przyciski akcji.
 
-Konta operatorów działają tylko wtedy, gdy Sheltering ma ustawione `Sheltering__OperatorsFile`. Wtedy przyjęcia odczytuje i zgłasza tylko posiadacz tokenu z tego pliku (granica ról SH-T05 Stage B). Token wpisuje się w polu **Token operatora ćwiczenia**. Panel trzyma go tylko w pamięci karty i wysyła wyłącznie w swoich zapytaniach.
+Konta operatorów działają tylko wtedy, gdy Sheltering ma ustawione `Sheltering__OperatorsFile`. Wtedy przyjęcia odczytuje tylko posiadacz tokenu z tego pliku, a zgłasza je operator danego schronienia (granica ról SH-T05 Stage B). Przydziały oraz publikację i wycofanie trasy zmienia tylko koordynator tego incydentu. Odczyty przydziałów i instrukcji nie sprawdzają jeszcze tych kont. Token wpisuje się w polu **Token operatora ćwiczenia**. Panel trzyma go tylko w pamięci karty i wysyła wyłącznie w swoich zapytaniach.
 
 - Koordynator widzi wszystkie schronienia i nie może zgłaszać przyjęć.
 - Operator schronienia widzi i obsługuje tylko swoje schronienie.

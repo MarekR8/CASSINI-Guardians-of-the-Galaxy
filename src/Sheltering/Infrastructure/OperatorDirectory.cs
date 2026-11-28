@@ -9,7 +9,16 @@ namespace Cassini.Sheltering.Infrastructure;
 internal sealed record OperatorIdentity(string OperatorId, string Role, string IncidentId, string[] ShelterIds);
 
 /// <summary>
-/// Stage B role boundary for reception. Accounts come from <c>Sheltering:OperatorsFile</c>, which holds only SHA-256
+/// A command only a coordinator may send, with every incident it refers to. Implement the member explicitly, so it
+/// stays out of the serialized command that receipts are compared with.
+/// </summary>
+internal interface ICoordinatorCommand
+{
+    IEnumerable<string?> IncidentIds { get; }
+}
+
+/// <summary>
+/// Stage B role boundary for reception and for allocation and publication commands. Accounts come from <c>Sheltering:OperatorsFile</c>, which holds only SHA-256
 /// hashes of bearer tokens and is generated outside Git for each exercise. Authority comes from the token, never from
 /// the request body. Without the file, the Stage A exercise runs unauthenticated with synthetic roles.
 /// </summary>
@@ -65,6 +74,25 @@ internal sealed class OperatorDirectory
         if (caller.Role != ShelterOperator)
             throw new SiteCatalogError(403, "RoleNotPermitted", "Only a shelter operator reports admissions and departures.");
         RequireScope(caller, incidentId, shelterId);
+    }
+
+    /// <summary>
+    /// Endpoint filter for allocation and publication commands. It runs before the handler, so a refused caller
+    /// cannot read a stored receipt either.
+    /// </summary>
+    internal ValueTask<object?> RequireCoordinator(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        if (Authenticate(context.HttpContext) is { } caller)
+        {
+            if (caller.Role != Coordinator)
+                throw new SiteCatalogError(403, "RoleNotPermitted", "Only a coordinator changes assignments and instructions.");
+            foreach (var incidentId in context.Arguments.OfType<ICoordinatorCommand>().Single().IncidentIds)
+            {
+                if (incidentId != caller.IncidentId)
+                    throw new SiteCatalogError(403, "IncidentNotAssigned", "The account is not assigned to this incident.");
+            }
+        }
+        return next(context);
     }
 
     /// <summary>Readers see their incident; shelter operators only their assigned sites.</summary>

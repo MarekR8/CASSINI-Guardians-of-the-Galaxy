@@ -84,6 +84,19 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 
 - CI on `5ae1013`: the `pull_request` run passed. The `push` run failed in `verify-sheltering-events` at the board assertion right after `settled`. Cause: `sheltering.events` also carries Sheltering's own allocation events, so the ack threshold (count of Routing events) can be reached before the final withdrawal is consumed. The test now also waits for the board entry to reach `Withdrawn`; the assertion is unchanged. It passed 3 consecutive times locally on fresh RabbitMQ 4.4 + PostgreSQL 17. (A second run on the same database fails at booking because the state is not fresh; CI always starts empty.)
 
+- CI on `fa4dd19`: the `push` and `pull_request` runs both passed. PR #37 was closed unmerged at 21:59 UTC and reopened on the owner's request; it remains the PR for this branch.
+
+## Checkpoint 8 — coordinator scope on allocation and publication commands
+
+- Confirmed defect, reproduced before the fix: with `Sheltering:OperatorsFile` set, an anonymous `open-shelter-assignment` returned 200 and wrote an assignment. None of the five allocation commands or `reconcile-shelter-instruction` checked the caller.
+- All six commands now share one endpoint filter, `OperatorDirectory.RequireCoordinator`. It requires a coordinator of every referenced incident: the command's, each batch target's and the `groupPlanRef`'s. It runs before the handler, so a stored receipt needs the same authority. `ICoordinatorCommand` is implemented explicitly, so command JSON and stored receipts are unchanged. Without the file, the local demo behaves as before.
+- `tests/sheltering_publication_integration.py` (standard CI) restarts on the same state with operator accounts. It covers 401, wrong role, other incident, mixed batches, a foreign plan, receipt replay, unchanged state after refusals, and an authorized coordinator. In `tests/sheltering_browser.py` a shelter operator is refused the withdrawal and the coordinator performs it. The accounts and tokens are synthetic and generated per run.
+- Local: full build with 0 warnings, publication, browser, `offline_demo.py --test` (with the sample flow), `--sheltering --test`, reservations, destination routing, Grouping and the SH-W5 replay all passed. RabbitMQ, PostgreSQL and Docker were not rerun locally; no storage, broker or Compose code changed.
+- Still open:
+  - Sheltering's allocation and instruction queries, including the outbox and evidence, do not check the accounts. Routing reads `shelter-assignment` without a credential, so it needs a service reader credential first (Grouping already has `Grouping:ReadToken`).
+  - Routing's own `publish-route` and `withdraw-route` do not check the caller, so a direct call bypasses the Sheltering check. They still validate the booking and route.
+  - `SiteCatalog:AccessMode=oidc` protects `configure-shelter` only. Without `OperatorsFile`, the six commands remain open in that mode.
+
 ## Next step
 
-Reconcile service-level allocation and Grouping authorization with owner-to-owner reads, and connect dynamically revalidated group-plan/Dispatch transport evidence to the same-state reservation chain.
+Close the direct path in Routing: require an explicit service credential for `publish-route` and `withdraw-route` when the protected mode is configured, send it from Sheltering's `RoutingClient`, and test refusal and the working owner-to-owner call. Then protect Sheltering's allocation and instruction reads with a service reader credential for Routing, and connect revalidated group-plan and Dispatch transport evidence to the same-state reservation chain.

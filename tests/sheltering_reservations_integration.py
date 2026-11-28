@@ -32,17 +32,19 @@ WALKERS = {"case-31": "walk-start", "case-32": "walk-start"}
 class Client:
     """Calls owners through the Gateway; with `sheltering`, Sheltering paths go straight to that service instance."""
 
-    def __init__(self, base, sheltering=None):
+    def __init__(self, base, sheltering=None, token=None):
         self.base = base
         self.sheltering = sheltering
+        self.token = token
 
     def raw(self, path, body=None):
         prefix = "sheltering/"
         url = (self.sheltering + "/" + path[len(prefix):] if self.sheltering and path.startswith(prefix)
                else self.base + "/api/" + path)
         data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + self.token} if self.token else {})}
         try:
-            response = LOCAL_HTTP.open(Request(url, data, {"Content-Type": "application/json"}), timeout=15)
+            response = LOCAL_HTTP.open(Request(url, data, headers), timeout=15)
         except HTTPError as error:
             response = error
         with response:

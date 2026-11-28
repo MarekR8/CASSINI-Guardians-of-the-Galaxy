@@ -14,32 +14,57 @@ namespace Cassini.Sheltering.Allocation;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record OpenShelterAssignmentCommand(
     string? CommandId, string? CorrelationId, string? IncidentId, string? CaseId, string? LegId, PlaceNeeds? Needs,
-    GroupPlanRef? GroupPlanRef);
+    GroupPlanRef? GroupPlanRef) : ICoordinatorCommand
+{
+    IEnumerable<string?> ICoordinatorCommand.IncidentIds =>
+        GroupPlanRef is null ? [IncidentId] : [IncidentId, GroupPlanRef.IncidentId];
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record AssignmentTarget(
-    string? IncidentId, string? CaseId, string? LegId, int? ExpectedVersion, RouteEvidenceRef? Route);
+    string? IncidentId, string? CaseId, string? LegId, int? ExpectedVersion, RouteEvidenceRef? Route)
+{
+    internal static IEnumerable<string?> Incidents(AssignmentTarget[]? targets, GroupPlanRef? plan)
+    {
+        var incidents = (targets ?? []).Select(target => target?.IncidentId);
+        return plan is null ? incidents : incidents.Append(plan.IncidentId);
+    }
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ReserveShelterPlacesCommand(
     string? CommandId, string? CorrelationId, string? ShelterId, int? ExpectedShelterVersion, GroupPlanRef? GroupPlanRef,
-    DateTimeOffset? HoldsExpireAt, string? ApprovalRef, AssignmentTarget[]? Assignments);
+    DateTimeOffset? HoldsExpireAt, string? ApprovalRef, AssignmentTarget[]? Assignments) : ICoordinatorCommand
+{
+    IEnumerable<string?> ICoordinatorCommand.IncidentIds =>
+        AssignmentTarget.Incidents(Assignments, GroupPlanRef);
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ReassignShelterPlacesCommand(
     string? CommandId, string? CorrelationId, string? FromShelterId, int? ExpectedFromShelterVersion, string? ShelterId,
     int? ExpectedShelterVersion, string? Reason, GroupPlanRef? GroupPlanRef, DateTimeOffset? HoldsExpireAt,
-    string? ApprovalRef, AssignmentTarget[]? Assignments);
+    string? ApprovalRef, AssignmentTarget[]? Assignments) : ICoordinatorCommand
+{
+    IEnumerable<string?> ICoordinatorCommand.IncidentIds =>
+        AssignmentTarget.Incidents(Assignments, GroupPlanRef);
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record InvalidateShelterAssignmentCommand(
     string? CommandId, string? CorrelationId, string? IncidentId, string? CaseId, string? LegId, int? ExpectedVersion,
-    string? Reason, string? EvidenceRef, DateTimeOffset? At);
+    string? Reason, string? EvidenceRef, DateTimeOffset? At) : ICoordinatorCommand
+{
+    IEnumerable<string?> ICoordinatorCommand.IncidentIds => [IncidentId];
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record ReleaseShelterReservationCommand(
     string? CommandId, string? CorrelationId, string? IncidentId, string? CaseId, string? LegId, int? ExpectedVersion,
-    string? Reason, bool? StillRequired, string? ApprovalRef, DateTimeOffset? ObservedAt);
+    string? Reason, bool? StillRequired, string? ApprovalRef, DateTimeOffset? ObservedAt) : ICoordinatorCommand
+{
+    IEnumerable<string?> ICoordinatorCommand.IncidentIds => [IncidentId];
+}
 
 internal sealed record AssignmentWrite(int Revision, ShelterAssignment Assignment);
 internal sealed record BatchWrite(int Revision, string ShelterId, string? FromShelterId, ShelterAssignment[] Assignments);
