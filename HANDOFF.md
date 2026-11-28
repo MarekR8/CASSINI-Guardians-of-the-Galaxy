@@ -221,6 +221,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - A replaced or removed plan uses the same code as the flag, but only the flag has an integration test for a published route.
   - The withdrawal event carries the reason code but not the plan's review evidence.
 
+- CI on `96955b3` (checkpoint 16): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Handle a lost Dispatch transport window for a published route. `transport-window` returns the same `404` whether the trip was completed or the window was removed. First give these cases different codes: completed is normal, while a cancelled trip or a window removed by a replan is a loss. Keep Routing's handling of a missing window compatible. Then let Routing, which owns transport evidence, report the status of a published route's transport, with fixture windows kept separate. `shelter-instruction` should show `ReviewRequired` only for a real loss, and `PublicationUnknown` when Dispatch or Routing cannot answer. Start with a failing test in the default pair flow: after the replan, `case-15` still reads as `Current`. A completed trip must not cause a review.
