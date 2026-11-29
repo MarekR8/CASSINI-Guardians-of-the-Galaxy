@@ -1,0 +1,24 @@
+# Optional: operator accounts and service tokens for the sample stack. Use with compose.yaml, not with Valencia.
+# Compose stops if a value is missing or blank. Without the accounts file Sheltering does not run, and `--wait` reports
+# the failure. Generate the values outside Git:
+#   python scripts/protected_config.py ../cassini-protected
+#   docker compose --env-file ../cassini-protected/protected.env -f compose.yaml -f compose.protected.yaml \
+#     up -d --no-build --pull never --wait
+services:
+  sheltering:
+    environment:
+      Sheltering__OperatorsFile: /run/cassini/operators.json
+      Routing__PublicationToken: ${CASSINI_PUBLICATION_TOKEN:?Set CASSINI_PUBLICATION_TOKEN}
+    volumes:
+      - type: bind
+        source: ${CASSINI_OPERATORS_FILE:?Set CASSINI_OPERATORS_FILE}
+        target: /run/cassini/operators.json
+        read_only: true
+        bind:
+          create_host_path: false  # Docker Desktop for Windows may ignore this; Sheltering then exits
+
+  routing:
+    environment:
+      Routing__InstructionAccess: ""
+      Routing__PublicationTokenSha256: ${CASSINI_PUBLICATION_TOKEN_SHA256:?Set CASSINI_PUBLICATION_TOKEN_SHA256}
+      Sheltering__ReadToken: ${CASSINI_ASSIGNMENT_READ_TOKEN:?Set CASSINI_ASSIGNMENT_READ_TOKEN}

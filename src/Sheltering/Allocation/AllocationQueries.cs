@@ -1,4 +1,5 @@
 using Cassini.Demo.SiteCatalog;
+using Cassini.Messaging;
 using Cassini.Sheltering.Catalog;
 using Cassini.Sheltering.Infrastructure;
 
@@ -20,29 +21,36 @@ internal sealed record CandidateView(
 
 internal sealed class AllocationQueries(AllocationStore store, RoutingClient routing)
 {
-    internal object GetAssignment(string? incidentId, string? caseId, string? legId)
+    internal object GetAssignment(string? incidentId, string? caseId, string? legId, OperatorIdentity? caller)
     {
+        OperatorDirectory.RequireCaseReader(caller, incidentId, OperatorDirectory.Coordinator,
+            OperatorDirectory.ShelterOperator, OperatorDirectory.AssignmentReader);
         if (!SiteRules.IsId(incidentId) || !SiteRules.IsId(caseId) || !SiteRules.IsId(legId))
             throw new SiteCatalogError(400, "InvalidAssignmentRef", "Specify incidentId, caseId and legId.");
         var state = store.Read();
         var assignment = state.Find(new(incidentId!, caseId!, legId!))
             ?? throw new SiteCatalogError(404, "AssignmentNotFound", "No shelter assignment exists for this case and leg.");
+        OperatorDirectory.RequireCase(caller, assignment.Reservation?.ShelterId);
         return new { revision = state.State.Revision, assignment };
     }
 
-    internal object GetAssignments(string? incidentId)
+    internal object GetAssignments(string? incidentId, OperatorIdentity? caller)
     {
+        OperatorDirectory.RequireCaseReader(caller, incidentId, OperatorDirectory.Coordinator,
+            OperatorDirectory.ShelterOperator);
         if (!SiteRules.IsId(incidentId))
             throw new SiteCatalogError(400, "InvalidIncident", "Specify a valid incidentId.");
         var state = store.Read();
-        var assignments = state.State.Assignments.Values.Where(item => item.IncidentId == incidentId)
+        var assignments = state.State.Assignments.Values.Where(item => item.IncidentId == incidentId &&
+                OperatorDirectory.CanSeeCase(caller, item.Reservation?.ShelterId))
             .OrderBy(item => item.CaseId, StringComparer.Ordinal).ThenBy(item => item.LegId, StringComparer.Ordinal)
             .ToArray();
         return new { revision = state.State.Revision, assignments };
     }
 
-    internal object GetEvidence(string? incidentId, string? caseId, string? legId)
+    internal object GetEvidence(string? incidentId, string? caseId, string? legId, OperatorIdentity? caller)
     {
+        OperatorDirectory.RequireCaseReader(caller, incidentId, OperatorDirectory.Coordinator);
         if (!SiteRules.IsId(incidentId) || (caseId is not null && !SiteRules.IsId(caseId)) ||
             (legId is not null && !SiteRules.IsId(legId)))
             throw new SiteCatalogError(400, "InvalidEvidenceQuery", "Specify incidentId and optional caseId and legId.");
@@ -52,18 +60,28 @@ internal sealed class AllocationQueries(AllocationStore store, RoutingClient rou
         return new { revision = state.Revision, evidence };
     }
 
-    internal object GetOutbox(long? after)
+    internal object GetOutbox(long? after, OperatorIdentity? caller)
     {
+        OperatorDirectory.RequireRole(caller, OperatorDirectory.Coordinator);
         var state = store.Read().State;
-        return new { revision = state.Revision, entries = state.Outbox.Where(entry => entry.Sequence > (after ?? 0)).ToArray() };
+        // Availability events describe a site; assignment events name a person in one incident.
+        return new
+        {
+            revision = state.Revision,
+            entries = state.Outbox.Where(entry => entry.Sequence > (after ?? 0) && (caller is null ||
+                entry.Event.Type != EventTypes.ShelterAssignmentChanged ||
+                entry.Event.SubjectId.StartsWith(caller.IncidentId + "/", StringComparison.Ordinal))).ToArray(),
+        };
     }
 
     /// <summary>
     /// Ranks only feasible shelters for one travelling party: shared destination with already held group members
     /// first, then the earlier eligible arrival. A shelter is never preferred over access, clearance or capacity.
     /// </summary>
-    internal async Task<CandidateView> GetCandidates(CandidateRequest request, CancellationToken cancellation)
+    internal async Task<CandidateView> GetCandidates(CandidateRequest request, OperatorIdentity? caller,
+        CancellationToken cancellation)
     {
+        OperatorDirectory.RequireCaseReader(caller, request.IncidentId, OperatorDirectory.Coordinator);
         var ids = request.CaseIds?.Split(',') ?? [];
         if (!SiteRules.IsId(request.IncidentId) || !SiteRules.IsId(request.LegId) || ids.Length is 0 or > 32 ||
             !ids.All(SiteRules.IsId) || ids.Distinct(StringComparer.Ordinal).Count() != ids.Length ||

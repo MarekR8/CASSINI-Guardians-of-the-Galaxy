@@ -6,13 +6,17 @@ using Cassini.Routing.Publication;
 
 namespace Cassini.Routing.Destinations;
 
-internal sealed record DestinationSources(Uri Situation, Uri Sheltering, Uri Management, string? GroupingReadToken = null);
+internal sealed record DestinationSources(Uri Situation, Uri Sheltering, Uri Management, string? GroupingReadToken = null,
+    string? ShelteringReadToken = null, Uri? Dispatch = null);
 internal sealed record AssemblyPointCatalog(int? Revision, int? SituationRevision, DateTimeOffset? At,
     JsonElement[]? AssemblyPoints);
 internal sealed record ShelterAvailabilityCatalog(int? Revision, int? SituationRevision, DateTimeOffset? At,
     JsonElement[]? Shelters);
 internal sealed record DestinationCatalog(string IncidentId, int SituationRevision, DateTimeOffset At,
     int AssemblyPointRevision, int ShelterRevision, JsonElement[] AssemblyPoints, JsonElement[] Shelters);
+internal sealed record TransportStatus(
+    string? TransportId, string? Status, string? Reason, string? Exit, string[]? CaseIds,
+    DateTimeOffset? DepartsFrom, DateTimeOffset? DepartsBefore, DateTimeOffset? ArrivesBefore);
 internal sealed record ShelterAssignmentResponse(OwnedShelterAssignment? Assignment);
 internal sealed record OwnedShelterAssignment(string IncidentId, string CaseId, string LegId, int Version,
     string Status, OwnedShelterHold? Reservation);
@@ -73,7 +77,7 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
         var path = $"queries/shelter-assignment?incidentId={Uri.EscapeDataString(incidentId)}" +
             $"&caseId={Uri.EscapeDataString(caseId)}&legId={Uri.EscapeDataString(legId)}";
         var response = await ReadResponse<ShelterAssignmentResponse>(new Uri(sources.Sheltering, path), cancellation, code,
-            notFoundCode: "AssignmentNotFound");
+            sources.ShelteringReadToken, notFoundCode: "AssignmentNotFound");
         if (response is null)
             return null;
         if (response.Assignment is not { Version: > 0 } assignment || assignment.IncidentId != incidentId ||
@@ -82,12 +86,50 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
         return assignment;
     }
 
-    internal Task<TravelSubject> ReadSubject(string incidentId, string? groupId, CancellationToken cancellation)
+    /// <summary>
+    /// The window a transport operator confirmed in Dispatch, or null when there is none. An unavailable or invalid
+    /// answer is an error, never a missing window.
+    /// </summary>
+    internal async Task<TransportWindow?> ReadTransport(string transportId, CancellationToken cancellation)
+    {
+        const string code = "TransportEvidenceUnavailable";
+        if (sources.Dispatch is null || !ValidId(transportId))
+            return null;
+        var window = await ReadResponse<TransportWindow>(
+            new Uri(sources.Dispatch, $"queries/transport-window?transportId={Uri.EscapeDataString(transportId)}"),
+            cancellation, code, notFoundCode: "TransportWindowNotFound");
+        if (window is null)
+            return null;
+        if (window.TransportId != transportId || window.Exit is not { Length: > 0 } || window.CaseIds is not { Length: > 0 })
+            throw Unavailable(code);
+        return window with { Source = TransportWindow.Dispatch };
+    }
+
+    /// <summary>The state of a transport in Dispatch, or null when Dispatch does not know it.</summary>
+    internal async Task<TransportStatus?> ReadTransportStatus(string transportId, CancellationToken cancellation)
+    {
+        const string code = "TransportEvidenceUnavailable";
+        if (sources.Dispatch is null)
+            throw Unavailable(code);
+        var status = await ReadResponse<TransportStatus>(
+            new Uri(sources.Dispatch, $"queries/transport-status?transportId={Uri.EscapeDataString(transportId)}"),
+            cancellation, code, notFoundCode: "TransportNotFound");
+        if (status is not null && (status.TransportId != transportId || status.Status is not ("Confirmed" or "Completed" or "Lost")))
+            throw Unavailable(code);
+        return status;
+    }
+
+    /// <summary>
+    /// Reads a group with <paramref name="groupingCredential"/>, chosen for the caller. A refusal by Grouping becomes one
+    /// answer, so it does not show whether the group exists.
+    /// </summary>
+    internal Task<TravelSubject> ReadSubject(string incidentId, string? groupId, string? groupingCredential,
+        CancellationToken cancellation)
     {
         var path = groupId is null ? "queries/incident"
             : $"queries/evacuation-groups/{Uri.EscapeDataString(groupId)}?incidentId={Uri.EscapeDataString(incidentId)}";
         return Read<TravelSubject>(new Uri(sources.Management, path), cancellation, "TravelSubjectUnavailable",
-            groupId is null ? null : sources.GroupingReadToken);
+            groupId is null ? null : groupingCredential, deniedCode: groupId is null ? null : "TravelSubjectAccessDenied");
     }
 
     private static string Time(DateTimeOffset at) => Uri.EscapeDataString(at.ToString("O"));
@@ -96,11 +138,11 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private async Task<T> Read<T>(Uri uri, CancellationToken cancellation, string code = "DestinationCatalogUnavailable",
-        string? bearer = null) where T : class =>
-        await ReadResponse<T>(uri, cancellation, code, bearer) ?? throw Unavailable(code);
+        string? bearer = null, string? deniedCode = null) where T : class =>
+        await ReadResponse<T>(uri, cancellation, code, bearer, deniedCode: deniedCode) ?? throw Unavailable(code);
 
     private async Task<T?> ReadResponse<T>(Uri uri, CancellationToken cancellation, string code, string? bearer = null,
-        string? notFoundCode = null) where T : class
+        string? notFoundCode = null, string? deniedCode = null) where T : class
     {
         try
         {
@@ -113,6 +155,8 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
                 problem.TryGetProperty("code", out var reason) && reason.ValueKind == JsonValueKind.String &&
                 reason.GetString() == notFoundCode)
                 return null;
+            if (deniedCode is not null && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new RoutingException(403, deniedCode, "The caller may not read this group.");
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<T>(cancellation) ?? throw Unavailable(code);
         }

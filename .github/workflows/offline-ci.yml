@@ -20,10 +20,11 @@ jobs:
       - name: Check Compose
         run: |
           docker compose config --quiet
+          docker compose -f compose.yaml -f compose.valencia.yaml config --quiet
           docker compose -f compose.yaml -f compose.sheltering.yaml config --quiet
           SHELTERING_DB_CONNECTION=ci SHELTERING_DB_PASSWORD=ci docker compose -f compose.yaml -f compose.sheltering.yaml -f compose.sheltering-postgres.yaml --profile full config --quiet
           RABBITMQ_PASSWORD=ci docker compose -f compose.yaml -f compose.sheltering.yaml -f compose.sheltering-full.yaml --profile full config --quiet
-      - name: Run the offline integration scenario
+      - name: Run the offline regression and mandatory default Sheltering journey
         run: python3 scripts/offline_demo.py --test
       - name: Verify the shelter and assembly point catalogs
         run: python3 scripts/offline_demo.py --sheltering --test --no-build
@@ -33,10 +34,10 @@ jobs:
         run: python3 tests/grouping_integration.py --no-build
       - name: Verify shelter reservations and reassignment (SH-A04, SH-A06)
         run: python3 tests/sheltering_reservations_integration.py --no-build
-      - name: Verify eligible destinations and first-leg fallback (SH-A01)
-        run: python3 tests/destination_routing_integration.py --no-build
       - name: Verify shelter route publication and withdrawal (SH-A06, SH-A07)
         run: python3 tests/sheltering_publication_integration.py --no-build
+      - name: Verify the Dispatch transport window for an assisted party
+        run: python3 tests/dispatch_transport_integration.py --no-build
       - name: Verify the SH-W5 instruction replay without a broker
         run: dotnet run --no-build --project src/Sheltering/tests/Cassini.Sheltering.Tests.csproj
       - name: Verify Dispatch with replay and an ORS HTTP stub
@@ -142,7 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Build the images (the only step with network access to registries)
-        run: docker compose -f compose.yaml -f compose.sheltering.yaml build
+        run: docker compose build
       - name: Rehearse on prebuilt images
         run: python3 tests/sheltering_rehearsal.py --images-only
       - name: Keep the rehearsal report and service logs

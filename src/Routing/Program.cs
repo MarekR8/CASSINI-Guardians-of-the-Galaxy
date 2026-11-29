@@ -98,7 +98,8 @@ if (destinationsEnabled)
         new Uri((builder.Configuration["Situation:BaseUrl"] ?? "http://127.0.0.1:5082").TrimEnd('/') + "/"),
         new Uri(builder.Configuration["Sheltering:BaseUrl"]!.TrimEnd('/') + "/"),
         new Uri((builder.Configuration["Management:BaseUrl"] ?? "http://127.0.0.1:5081").TrimEnd('/') + "/"),
-        builder.Configuration["Grouping:ReadToken"]));
+        builder.Configuration["Grouping:ReadToken"], builder.Configuration["Sheltering:ReadToken"],
+        builder.Configuration["Dispatch:BaseUrl"] is { Length: > 0 } dispatch ? new Uri(dispatch.TrimEnd('/') + "/") : null));
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddSingleton(DestinationEvidenceFixtures.Load(builder.Configuration["Routing:DestinationEvidenceFile"]));
     builder.Services.AddTransient<DestinationRouteQueries>();
@@ -152,22 +153,38 @@ app.MapGet("/health/ready", () => Results.Ok(new { service = "routing" }));
 var queries = app.MapGroup("/queries");
 if (destinationsEnabled)
 {
+    var groupingReadToken = app.Services.GetRequiredService<DestinationSources>().GroupingReadToken;
+    var publicationAccess = new PublicationAccess(app.Configuration["Routing:PublicationTokenSha256"],
+        app.Configuration["Routing:InstructionAccess"]);
+    if (publicationAccess.Closed)
+        app.Logger.LogWarning("Shelter instructions are refused until Routing:PublicationTokenSha256 is set. " +
+            "Only an explicit Routing:InstructionAccess=demo runs without it.");
     queries.MapGet("/destinations", (string? incidentId, DateTimeOffset? at, DestinationQueries handler,
         CancellationToken cancellation) => handler.GetDestinations(incidentId, at, cancellation));
     queries.MapGet("/destination-route", ([AsParameters] DestinationRouteRequest travel, string? destinationKind,
         string? destinationId, string? recordedRouteId, string? expectedEvidenceId, string? transportId, DestinationRouteQueries handler,
-        CancellationToken cancellation) =>
-        handler.GetRoute(travel, destinationKind, destinationId, recordedRouteId, expectedEvidenceId, transportId, cancellation));
+        HttpContext context, CancellationToken cancellation) =>
+        handler.GetRoute(travel, destinationKind, destinationId, recordedRouteId, expectedEvidenceId, transportId,
+            publicationAccess.GroupingCredential(context, groupingReadToken), cancellation));
     queries.MapGet("/first-leg", ([AsParameters] DestinationRouteRequest travel, string? reservationId,
-        string? transportId, DestinationRouteQueries handler, CancellationToken cancellation) =>
-        handler.GetFirstLeg(travel, reservationId, transportId, cancellation));
-    queries.MapGet("/route-instruction", (string? kind, string? id, RouteInstructionStore store) =>
+        string? transportId, DestinationRouteQueries handler, HttpContext context, CancellationToken cancellation) =>
+        handler.GetFirstLeg(travel, reservationId, transportId, publicationAccess.Allows(context),
+            publicationAccess.GroupingCredential(context, groupingReadToken), cancellation));
+    var instructionQueries = app.MapGroup("/queries").AddEndpointFilter(publicationAccess.CheckAsync);
+    instructionQueries.MapGet("/route-instruction", (string? kind, string? id, RouteInstructionStore store) =>
         store.Get(new RouteSubject(kind, id)));
-    queries.MapGet("/route-outbox", (long? after, RouteInstructionStore store) => new { entries = store.Outbox(after ?? 0) });
-    var publication = app.MapGroup("/commands");
+    instructionQueries.MapGet("/route-restrictions", (string? kind, string? id, RouteInstructionStore store,
+        SituationGateway situation, CancellationToken cancellation) =>
+        store.GetRestrictions(new RouteSubject(kind, id), situation, cancellation));
+    instructionQueries.MapGet("/route-transport", (string? kind, string? id, RouteInstructionStore store,
+        DestinationQueries destinations, CancellationToken cancellation) =>
+        store.GetTransport(new RouteSubject(kind, id), destinations, cancellation));
+    instructionQueries.MapGet("/route-outbox", (long? after, RouteInstructionStore store) => new { entries = store.Outbox(after ?? 0) });
+    var publication = app.MapGroup("/commands").AddEndpointFilter(publicationAccess.CheckAsync);
     publication.MapPost("/publish-route", (PublishRouteCommand command, RouteInstructionStore store,
-        DestinationRouteQueries routes, DestinationQueries destinations, CancellationToken cancellation) =>
-        store.Publish(command, routes, destinations, cancellation));
+        DestinationRouteQueries routes, DestinationQueries destinations, HttpContext context,
+        CancellationToken cancellation) => store.Publish(command, routes, destinations,
+            publicationAccess.GroupingCredential(context, groupingReadToken), cancellation));
     publication.MapPost("/withdraw-route", (WithdrawRouteCommand command, RouteInstructionStore store) => store.Withdraw(command));
 }
 queries.MapGet("/network", () => new {

@@ -1,7 +1,8 @@
-// SH-T07: shelters, travel-party decisions, assignments and reception (opt-in sheltering overlay, sample scenario).
+// SH-T07: shelters, travel-party decisions, assignments and reception (sample scenario).
 // Each fact comes from its owner and is shown separately: a verified exit (Management), a point check-in (no owner
-// yet), a reservation (Sheltering allocation), a published route (SH-T06, not wired yet) and a confirmed reception
-// (Sheltering reception). Nothing here infers one fact from another.
+// yet), a reservation (Sheltering allocation), a published route (Routing, read through the SH-T06
+// `shelter-instruction` query) and a confirmed reception (Sheltering reception). Nothing here infers one fact from
+// another: a reservation is never shown as a published route.
 //
 // Staleness: the panel keeps the last consistent read with its revisions. When a read fails, or the shelters were
 // read against an older Situation revision, the panel says so and shows no instruction as current.
@@ -13,13 +14,21 @@ const assignmentLabels = {
   Pending: 'czeka na rezerwację', Reserved: 'zarezerwowano', AwaitingReplacement: 'wycofana · czeka na zastępstwo',
   Admitted: 'wykorzystana przy przyjęciu', Closed: 'zamknięta po wyjściu',
 };
-const planLabels = { Approved: 'zatwierdzony', ReviewRequired: 'wymaga przeglądu', Superseded: 'zastąpiony' };
+// SH-W5 instruction states (Sheltering `shelter-instruction`). Only `Current` names an issued route.
+const instructionLabels = {
+  PendingPublication: 'czeka na publikację', WithdrawalPending: 'do wycofania', Withdrawn: 'wycofana',
+  NoInstruction: 'brak instrukcji', PublicationUnknown: 'stan publikacji nieznany',
+  ReviewRequired: 'wymaga przeglądu',
+};
+const planLabels ={ Approved: 'zatwierdzony', ReviewRequired: 'wymaga przeglądu', Superseded: 'zastąpiony' };
 const siteReasons = {
   SiteClosed: 'zamknięty', SiteDraft: 'w przygotowaniu', SiteSuspended: 'zawieszony',
   OutsideOperatingWindow: 'poza godzinami działania', UnverifiedEvidence: 'brak weryfikacji',
   EvidenceOutsideValidity: 'weryfikacja poza okresem ważności', StaleSituationEvidence: 'wymaga ponownej weryfikacji',
   SituationUnavailable: 'brak bieżących danych', Overcommitted: 'przekroczono limity', NoAvailablePlaces: 'brak miejsc',
 };
+
+const noAccounts = 'Konta operatorów nie są skonfigurowane, więc te dane są zablokowane.';
 
 export function initSheltering() {
   const panel = $('sheltering-panel');
@@ -38,17 +47,28 @@ export function initSheltering() {
 
   $('sheltering-token').addEventListener('submit', event => {
     event.preventDefault();
-    token = $('sheltering-token-input').value.trim() || null;
-    outcome = '';
+    const entered = $('sheltering-token-input').value.trim() || null;
     $('sheltering-token-input').value = '';
+    useToken(entered);
+  });
+  $('sheltering-token-clear').addEventListener('click', () => useToken(null));
+
+  function useToken(value) {
+    // What one account could read is never shown to the next one, not even as the last known state.
+    if (value !== token) {
+      last = null;
+      clearData();
+    }
+    token = value;
+    outcome = '';
     $('sheltering-token-state').textContent = token ? 'Token operatora aktywny' : 'Bez tokenu';
     refresh();
-  });
-  $('sheltering-token-clear').addEventListener('click', () => {
-    token = null;
-    $('sheltering-token-state').textContent = 'Bez tokenu';
-    refresh();
-  });
+  }
+
+  function clearData() {
+    for (const id of ['sheltering-sites', 'sheltering-reception', 'sheltering-groups']) $(id).replaceChildren();
+    $('sheltering-assignments').querySelector('tbody').replaceChildren();
+  }
 
   subscribe((vm, info) => {
     if (info.reason === 'redraw') return;
@@ -86,21 +106,30 @@ export function initSheltering() {
     const at = encodeURIComponent(context.at);
     const incident = encodeURIComponent(context.incidentId);
     try {
-      const [points, shelters, assignments] = await Promise.all([
+      const [points, shelters, allocation] = await Promise.all([
         call('situation', 'queries/assembly-points?incidentId=' + incident + '&at=' + at),
         call('sheltering', 'queries/shelter-availability?at=' + at),
-        call('sheltering', 'queries/shelter-assignments?incidentId=' + incident),
+        optional('sheltering', 'queries/shelter-assignments?incidentId=' + incident),
       ]);
+      // A refusal is a known answer and is shown as such; any other failure makes the whole read stale.
+      const denied = !allocation.ok && [401, 403].includes(allocation.status)
+        ? { status: allocation.status, code: allocation.code } : null;
+      if (!allocation.ok && !denied) throw new Error('Assignments unavailable');
+      const assignments = allocation.ok ? allocation.body : { revision: null, assignments: [] };
       // Reception needs an operator token when the Stage B role boundary is on; a refusal is shown, not hidden.
       const reception = await optional('sheltering', 'queries/shelter-reception?incidentId=' + incident + '&at=' + at);
       const groupIds = [...new Set(assignments.assignments.map(item => item.groupPlanRef?.groupId).filter(Boolean))];
       const plans = await Promise.all(groupIds.map(async groupId => [groupId,
         await optional('management', 'queries/approved-travel-plans/' + encodeURIComponent(groupId) + '?incidentId=' + incident)]));
+      // A failed instruction read leaves only that cell unknown; it never falls back to the reservation.
+      const instructions = await Promise.all(assignments.assignments.map(async item => [item.caseId + '/' + item.legId,
+        await optional('sheltering', 'queries/shelter-instruction?incidentId=' + incident +
+          '&caseId=' + encodeURIComponent(item.caseId) + '&legId=' + encodeURIComponent(item.legId))]));
       if (current !== sequence) return;
       last = {
         observedAt: new Date(), situationRevision: shelters.situationRevision, assignmentRevision: assignments.revision,
-        points: points.assemblyPoints, shelters: shelters.shelters, assignments: assignments.assignments,
-        reception, plans: Object.fromEntries(plans), cases: context.cases ?? [],
+        points: points.assemblyPoints, shelters: shelters.shelters, assignments: assignments.assignments, denied,
+        reception, plans: Object.fromEntries(plans), instructions: Object.fromEntries(instructions), cases: context.cases ?? [],
         consistent: points.situationRevision === shelters.situationRevision,
       };
       render(false);
@@ -119,12 +148,11 @@ export function initSheltering() {
     if (!last) {
       status.textContent = 'Nie udało się odczytać schronień. Brak potwierdzonych wskazań.';
       badge.textContent = 'Brak danych';
-      for (const id of ['sheltering-sites', 'sheltering-reception', 'sheltering-groups', 'sheltering-assignments'])
-        $(id).replaceChildren();
+      clearData();
       return;
     }
     const time = last.observedAt.toLocaleTimeString('pl-PL');
-    badge.textContent = `Rewizja sytuacji ${last.situationRevision ?? '—'} · przydziały ${last.assignmentRevision}`;
+    badge.textContent = `Rewizja sytuacji ${last.situationRevision ?? '—'} · przydziały ${last.assignmentRevision ?? '—'}`;
     status.textContent = (stale
       ? `Dane nieaktualne: ostatni spójny odczyt o ${time} (rewizja ${last.situationRevision ?? '—'}). Żadna wytyczna poniżej nie jest bieżąca.`
       : `Dane ćwiczeniowe · odczyt o ${time}.`) + (outcome ? ' ' + outcome : '');
@@ -154,6 +182,7 @@ export function initSheltering() {
     if (!last.reception.ok) {
       list.replaceChildren(record('Przyjęcia', last.reception.status === 401
         ? 'Podaj token operatora schronienia albo koordynatora, aby zobaczyć przyjęcia.'
+        : last.reception.code === 'OperatorAccountsNotConfigured' ? noAccounts
         : last.reception.status === 403 ? 'Ten token nie obejmuje tego incydentu.' : 'Brak odczytu przyjęć.'));
       return;
     }
@@ -176,7 +205,17 @@ export function initSheltering() {
     }));
   }
 
+  function deniedText() {
+    if (last.denied.code === 'OperatorAccountsNotConfigured') return noAccounts;
+    return last.denied.status === 401 ? 'Podaj token koordynatora albo operatora schronienia, aby zobaczyć przydziały.'
+      : 'Ten token nie pozwala zobaczyć przydziałów w tym incydencie.';
+  }
+
   function renderGroups() {
+    if (last.denied) {
+      $('sheltering-groups').replaceChildren(record('Grupy', deniedText()));
+      return;
+    }
     const entries = Object.entries(last.plans);
     $('sheltering-groups').replaceChildren(...(entries.length ? entries.map(([groupId, plan]) => {
       if (!plan.ok) return record(groupId, 'Brak zatwierdzonego planu podróży.');
@@ -191,6 +230,14 @@ export function initSheltering() {
   function renderAssignments(stale) {
     const reception = last.reception.ok ? last.reception.body.shelters : [];
     const body = $('sheltering-assignments').querySelector('tbody');
+    if (last.denied) {
+      const row = element('tr');
+      const message = cell(deniedText());
+      message.colSpan = 7;
+      row.append(message);
+      body.replaceChildren(row);
+      return;
+    }
     body.replaceChildren(...last.assignments.map(assignment => {
       const person = last.cases.find(item => item.caseId === assignment.caseId);
       const admission = reception.flatMap(site => site.admissions.map(entry => ({ ...entry, shelterId: site.shelterId })))
@@ -208,12 +255,47 @@ export function initSheltering() {
         cell(!person ? 'brak sprawy w Management' : person.progress === 'ExitConfirmed' ? 'potwierdzone' : 'niepotwierdzone', 'fact-exit'),
         cell('brak właściciela danych', 'fact-checkin'),
         cell(reservation, 'fact-reservation'),
-        cell('nieopublikowana · SH-T06', 'fact-route'),
+        routeCell(assignment, stale),
         cell(!last.reception.ok ? 'brak uprawnień' : admission
           ? `${admission.shelterId}${admission.departedAt ? ' · wyszedł' : ' · obecny'}` : 'nieprzyjęty', 'fact-reception'),
       );
       return row;
     }));
+  }
+
+  function routeCell(assignment, stale) {
+    const read = last.instructions[assignment.caseId + '/' + assignment.legId];
+    const value = read?.ok ? read.body : null;
+    const route = value?.state === 'Current' ? value.instruction.current : null;
+    const expired = route && context.at && new Date(route.validUntil) <= new Date(context.at);
+    const text = !value ? 'brak odczytu instrukcji'
+      : route ? `${stale ? 'ostatnio: ' : ''}opublikowana · trasa ${route.routeVersion}` +
+        (stale ? ' (niepotwierdzone)' : expired ? ' · wygasła' : '')
+        : (instructionLabels[value.state] || value.state) + (value.reason ? ` · ${value.reason}` : '') +
+          (value.state === 'Withdrawn' && value.instruction?.lastWithdrawal
+            ? ` (trasa ${value.instruction.lastWithdrawal.routeVersion})` : '');
+    const result = cell(text, 'fact-route');
+    result.dataset.instruction = value?.state ?? 'Unread';
+    // The coordinator publishes the current hold or withdraws guidance the assignment no longer supports.
+    // Routing decides; a stale view offers no action.
+    if (!stale && ['PendingPublication', 'WithdrawalPending', 'ReviewRequired'].includes(value?.state))
+      result.append(action(value.state === 'PendingPublication' ? 'Opublikuj trasę' : 'Wycofaj trasę',
+        () => reconcile(assignment, value.state)));
+    return result;
+  }
+
+  async function reconcile(assignment, state) {
+    const label = state === 'PendingPublication' ? 'Publikacja' : 'Wycofanie';
+    try {
+      await call('sheltering', 'commands/reconcile-shelter-instruction', {
+        commandId: commandId(), incidentId: context.incidentId, caseId: assignment.caseId, legId: assignment.legId,
+        expectedAssignmentVersion: assignment.version,
+      });
+      outcome = `${label} trasy dla ${assignment.caseId} zapisana w Routing.`;
+    } catch (error) {
+      outcome = `${label} trasy dla ${assignment.caseId} odrzucona: ${error.code || error.message}.`;
+    }
+    refresh();
   }
 
   async function report(operation, site, people) {

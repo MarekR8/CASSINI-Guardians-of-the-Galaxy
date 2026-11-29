@@ -21,7 +21,8 @@ from urllib.request import Request
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sheltering_publication_integration import SUBJECT, book, publication, reconcile, route_outbox
+from sheltering_publication_integration import (CASE, SUBJECT, book, instruction, publication, reconcile,
+                                                route_outbox)
 from sheltering_reservations_integration import INCIDENT, Client, use_fixtures
 from offline_demo import ARTIFACTS, LOCAL_HTTP, ROOT, start_services
 
@@ -60,6 +61,13 @@ def entry(client):
     return next(row for row in board(client)["entries"] if row["key"] == SUBJECT)
 
 
+def converged(client):
+    """The board holds the current version from both owners. They publish independently, so one can be ahead."""
+    row = next((row for row in board(client)["entries"] if row["key"] == SUBJECT), None)
+    return row is not None and (row["assignmentVersion"], row["instructionVersion"]) == (
+        client.assignment(CASE)["version"], instruction(client)["instruction"]["aggregateVersion"])
+
+
 def settled(client, acks):
     """Routing's outbox is confirmed by the broker and the board acknowledged at least `acks` deliveries."""
     queue = rabbit(f"queues/%2F/{QUEUE}")
@@ -78,6 +86,38 @@ def publish(event):
         "routing_key": "routing." + ("route-published.v1" if event["type"] == "RoutePublished.v1" else "route-withdrawn.v1"),
         "payload": json.dumps(event), "payload_encoding": "string"})
     assert routed["routed"], "the board queue must be bound"
+
+
+def board_follows_closure(client, restored):
+    """A closure sends no instruction event, but the board must not count the route as current."""
+    segments = client.query("routing/queries/route-instruction",
+                            {"kind": "shelter-assignment", "id": SUBJECT})["current"]["segments"]
+    started = time.perf_counter()
+    for _ in range(10):
+        board(client)
+    print(f"Board read with one current route: {(time.perf_counter() - started) * 100:.1f} ms on average.")
+    client.call("situation/commands/closure", {"commandId": "close-published", "segmentId": segments[-1],
+                                               "closed": True, "expectedRevision": 0})
+    view = instruction(client)
+    assert (view["state"], view["reason"]) == ("ReviewRequired", "RouteSegmentClosed"), view
+    for _ in range(2):
+        row = entry(client)
+        assert (row["state"], row.get("reason")) == (view["state"], view["reason"]), row
+        assert board(client)["counts"] == {"ReviewRequired": 1}, board(client)
+    facts = ("assignmentVersion", "instructionVersion", "routeVersion", "reservationId")
+    assert {name: row[name] for name in facts} == {name: restored[name] for name in facts}, row
+
+
+def board_access(base, tokens):
+    path, args = "sheltering/queries/shelter-instruction-board", {"incidentId": INCIDENT}
+    for token in (None, "not-a-token"):
+        Client(base, token=token).query(path, args, 401, "AuthenticationRequired")
+    for account in ("op-shelter-b", "routing-reader"):
+        Client(base, token=tokens[account]).query(path, args, 403, "RoleNotPermitted")
+    Client(base, token=tokens["coordinator-99"]).query(path, args, 403, "IncidentNotAssigned")
+    coordinator = Client(base, token=tokens["coordinator-42"])
+    coordinator.query(path, {}, 403, "IncidentNotAssigned")
+    assert coordinator.query(path, args)["counts"] == {"ReviewRequired": 1}
 
 
 def live(uri):
@@ -100,7 +140,8 @@ def main():
         with start_services(args.port, folder, sheltering=True) as base:
             client = Client(base)
             saved = publication(client)
-            eventually(lambda: settled(client, len(saved["events"])), timeout=60)
+            # `settled` covers Routing's outbox and delayed broker statistics, not Sheltering's assignment events.
+            eventually(lambda: settled(client, len(saved["events"])) and converged(client), timeout=60)
             withdrawn = entry(client)
             assert (withdrawn["state"], withdrawn["routeVersion"], withdrawn["instructionVersion"]) == ("Withdrawn", None, 3)
             assert board(client)["counts"] == {"Withdrawn": 1}, board(client)
@@ -127,13 +168,17 @@ def main():
         live(os.environ["RABBITMQ_URI"])
         with start_services(args.port, folder, sheltering=True) as base:
             client = Client(base)
-            eventually(lambda: settled(client, delivered + 2 * len(events) + 2), timeout=60)
+            eventually(lambda: settled(client, delivered + 2 * len(events) + 2) and converged(client), timeout=60)
             restored = entry(client)
             assert (restored["state"], restored["routeVersion"], restored["instructionVersion"]) == ("Current", 3, 4), restored
             assert restored["reservationId"] == rebooked["reservation"]["reservationId"]
             assert board(client)["counts"] == {"Current": 1}
+            board_follows_closure(client, restored)
+        with start_services(args.port, folder, sheltering=True, shelter_operators=True) as base:
+            board_access(base, json.loads((folder / "operator-tokens.json").read_text(encoding="utf-8")))
     print("SH-T06 events passed: both outboxes reached RabbitMQ, the board ignored redelivered, replayed and reordered "
-          "events, and events committed while the broker was down were published after a restart.")
+          "events, and events committed while the broker was down were published after a restart. The board followed "
+          "a closure on a published route and only the incident's coordinator could read it.")
 
 
 if __name__ == "__main__":

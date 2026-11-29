@@ -36,7 +36,7 @@ Set `Grouping__OperatorsFile` on Management to enable scoped bearer authenticati
 | `field-operator` | Grouping reads and confirmed care handovers |
 | `reader` | Grouping reads for planner and service accounts |
 
-Management records the authenticated operator and role for handovers. Scoped reads expose the linked case IDs and evidence references. Routing and Sheltering can supply a reader credential via `Grouping__ReadToken` in their own service configuration.
+Management records the authenticated operator and role for handovers. Scoped reads expose the linked case IDs and evidence references. Routing and Sheltering can supply a reader credential via `Grouping__ReadToken` in their own service configuration. Routing uses its one only for a request with the verified service credential. Other callers read a group through Routing with their own token (see the [Routing contract](../routing/README.md)). With Grouping accounts on, set `Routing__PublicationToken` on Sheltering and `Routing__PublicationTokenSha256` on Routing. Otherwise Sheltering cannot check group routes: candidates, bookings and publications for a group fail safely.
 
 Management commits the group, plan, command receipt and [Grouping events](../../events/README.md) in the same file replacement or PostgreSQL transaction. The existing outbox publishes to the in-memory bus offline or RabbitMQ in the full profile. Events include opaque group, plan and evidence references, without operator identities or care relationships.
 
