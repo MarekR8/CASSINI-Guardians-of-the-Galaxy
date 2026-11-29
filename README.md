@@ -1,14 +1,16 @@
 # CASSINI Guardians of the Galaxy
 
-A prototype for coordinating civilian evacuation during a flood. The offline demo follows a hazard alert, draws a timed pedestrian route, dispatches assistance, and revises instructions after a bridge closure. The local sample stack also includes the Sheltering owner for allocation, reservations and reception.
+A prototype for coordinating civilian evacuation during a flood. The offline demo starts with a hazard alert, plots a pedestrian route with estimated travel times, dispatches assistance, and updates instructions after a bridge closure. The local `sample` stack also includes the Sheltering service, which manages shelter assignments, reservations, and admissions.
 
 - [Pitch and flood demo](docs/pitch/README.md) and [project one-pager](docs/pitch/project-one-pager.md)
 - [Business processes](docs/domain/business-processes.md) and [domain invariants](docs/domain/domain-invariants.md)
-- [Current source layout and stack](src/README.md) and [sample data](data/sample/README.md)
+- [Current source layout and technology stack](src/README.md) and [sample data](data/sample/README.md)
 - [Space technologies and tools](docs/tools/README.md)
 - [Git workflow](CONTRIBUTING.md) and [agent guide](docs/agents/README.md)
 
-## Uruchom Walencję offline
+## Run the Valencia demo offline
+
+The demo requires the .NET 10 SDK and Python 3.
 
 ```sh
 python -m pip install -r experiments/network/requirements.txt
@@ -16,21 +18,22 @@ python experiments/network/prepare_valencia.py
 python scripts/offline_demo.py
 ```
 
-Otwórz [panel CASSINI](http://127.0.0.1:5080). Po przygotowaniu plików mapa OSM, archiwalne zalanie EMSR773 i para Sentinel‑1 działają lokalnie.
-Do uruchomienia potrzebny jest .NET 10 SDK i Python 3. [Dane, FlyPix w przeglądarce, Docker i kontrakt grafu](data/local/valencia.md).
+Open the [CASSINI dashboard](http://127.0.0.1:5080). Once the files are ready, the OpenStreetMap map, the archived EMSR773 flood extent, and both Sentinel‑1 images are available locally. See the [Valencia setup guide](data/local/valencia.md) for data preparation, the FlyPix browser workflow, Docker setup, and the road graph contract.
 
-Zobacz [instrukcję demo i transportu obrazów](docs/offline-demo.md), [aplikację Android](apps/offline-android/README.md), [pola na dane zespołu](data/local/README.md) i [instrukcje dla agentów](AGENTS.md).
+See also the [guide to running the demo and transferring container images](docs/offline-demo.md), the [Android app](apps/offline-android/README.md), the [templates for team-supplied data](data/local/README.md), and the [instructions for agents](AGENTS.md).
 
-Panel ma tryb prezentacji z krokami scenariusza Walencji, legendę z pochodzeniem warstw i panel metryk. Ten sam scenariusz w Dockerze uruchamia `docker compose -f compose.yaml -f compose.valencia.yaml up -d`. [Przebieg prezentacji, logowanie Keycloak i testy](docs/offline-demo.md). `sample` (Kłodzko) zostaje jako scenariusz testów i CI: `python scripts/offline_demo.py --test`.
+The dashboard includes a presentation mode that walks through the Valencia scenario, a map legend that identifies each layer’s source, and a metrics panel. To run the same scenario in Docker, use `docker compose -f compose.yaml -f compose.valencia.yaml up -d`. See the [presentation walkthrough, Keycloak sign-in, and test instructions](docs/offline-demo.md).
 
-Starszy [plan pełnej architektury](docs/mvp-implementation-guide.md) opisuje następną warstwę wdrożenia, w tym logowanie, bazy relacyjne i dystrybucję zdarzeń.
+The `sample` scenario (Kłodzko) is used for local tests and CI. Run the tests with `python scripts/offline_demo.py --test`.
 
-## Aplikacja mieszkańca
+The earlier [full architecture plan](docs/mvp-implementation-guide.md) describes the next deployment stage, including authentication, relational databases, and event delivery.
 
-Uruchom `python scripts/offline_demo.py --scenario sample` (lub `docker compose up -d --wait` po przygotowaniu obrazów) i otwórz
-[aplikację mieszkańca](http://127.0.0.1:5080/resident/). Panel koordynatora jest dostępny pod adresem głównym.
-W panelu dodaj alert ćwiczeniowy, aby mieszkaniec zobaczył komunikat. Widok mieszkańca pokazuje status pomocy
-i punkt odbioru, gdy system je udostępnia, oraz pozwala przekazać oświadczenie o opuszczeniu strefy.
-Automatyczne przypisanie punktu odbioru wymaga integracji z systemem wyznaczającym punkty.
-Gateway demonstratora działa na localhost. Publiczne udostępnienie wymaga
-HTTPS, uwierzytelnienia mieszkańca i interfejsu ograniczonego do jego własnej sprawy.
+## Resident app
+
+Run `python scripts/offline_demo.py --scenario sample` or, once the container images are ready, `docker compose up -d --wait`. Then open the [resident app](http://127.0.0.1:5080/resident/). The coordinator dashboard is available at the base URL.
+
+Create a test alert in the dashboard to display it in the resident app. Residents can check the status of their assistance request, see their pickup point when available, and report that they have left the evacuation zone.
+
+Automatic pickup point assignment requires integration with a service that selects pickup points.
+
+The demo Gateway listens on localhost. A public deployment requires HTTPS, resident authentication, and an interface that restricts each resident’s access to their own case.
