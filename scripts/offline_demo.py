@@ -96,9 +96,13 @@ def start_services(port, data_dir, scenario="sample", city_directory=None, shelt
                            "Routing__PublicationTokenSha256": hashlib.sha256(token.encode()).hexdigest(),
                            "Sheltering__ReadToken": tokens["routing-reader"]}
             env.update({name: value for name, value in credentials.items() if name.casefold() not in configured_names})
+        elif catalog_mode == "demo" and "routing__instructionaccess" not in configured_names:
+            env["Routing__InstructionAccess"] = "demo"
     # Tests only, for example an unreachable owner. None removes a setting, so the service uses its own default.
+    # .NET ignores the case of names, and Windows stores inherited ones in upper case.
     for name, value in (overrides or {}).items():
-        env.pop(name, None)
+        for existing in [key for key in env if key.casefold() == name.casefold()]:
+            del env[existing]
         if value is not None:
             env[name] = value
     children = []

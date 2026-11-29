@@ -70,6 +70,8 @@ def configuration(docker, directory):
     assert default.returncode == 0, default.stderr
     for setting in ("OperatorsFile", "PublicationToken", "Sheltering__ReadToken"):
         assert setting not in default.stdout and setting in complete.stdout, setting
+    assert "Routing__InstructionAccess: demo" in default.stdout
+    assert "Routing__InstructionAccess: demo" not in complete.stdout, "the overlay turns the demo access off"
     return values, tokens
 
 

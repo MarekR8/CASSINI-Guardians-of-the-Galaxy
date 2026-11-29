@@ -65,6 +65,8 @@ services:
     environment:
       Situation__BaseUrl: http://situation:8080
       Routing__StatePath: /state/routing-draws.json
+      # Local exercise only. compose.protected.yaml turns this off and requires a service token.
+      Routing__InstructionAccess: demo
       Demo__Scenario: ${CASSINI_SCENARIO:-sample}
       Sheltering__BaseUrl: http://sheltering:8080
       Management__BaseUrl: http://management:8080

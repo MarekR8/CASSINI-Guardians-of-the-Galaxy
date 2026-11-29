@@ -69,7 +69,7 @@ internal sealed class RoutingClient(HttpClient client)
             // Routing refused this service, not the coordinator who asked: never pass it on as the caller's 401 or 403.
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new SiteCatalogError(503, "RoutingAccessDenied",
-                    "Routing refused Sheltering's service credential. Check Routing:PublicationToken.");
+                    "Routing refused Sheltering. Check its token (Routing:PublicationToken) and Routing's publication access settings.");
             if ((int)response.StatusCode is >= 400 and < 500)
             {
                 var code = await ProblemCode(response, cancellation) ?? "RoutingRejected";

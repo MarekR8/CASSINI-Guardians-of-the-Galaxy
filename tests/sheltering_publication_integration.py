@@ -238,9 +238,7 @@ def read_scope(base, tokens):
     read(reader, "shelter-reception", {"shelterId": "shelter-a"}, 403, "ShelterNotAssigned")
 
 
-def first_leg_scope(base, tokens):
-    """A reservation is used only for the authorized service. Everyone else still gets the safe first leg."""
-    coordinator = Client(base, token=tokens["coordinator-42"])
+def book_first_leg(coordinator):
     leg = {"incidentId": INCIDENT, "caseId": "case-14", "legId": "leg-exit"}
     coordinator.command("open-shelter-assignment", {**leg, "commandId": "open-first-leg",
                                                     "needs": {"places": 1, "accessiblePlaces": 0}})
@@ -249,20 +247,31 @@ def first_leg_scope(base, tokens):
     option = coordinator.query("sheltering/queries/shelter-candidates", travel)["candidates"][0]
     _, booked = reserve(coordinator, "book-first-leg", option["shelterId"], option["shelterVersion"],
                         [{**leg, "expectedVersion": 1, "route": option["route"]}])
-    reservation_id = booked["assignments"][0]["reservation"]["reservationId"]
+    return travel, booked["assignments"][0]["reservation"]
 
-    def first(client, reservation):
-        return client.query("routing/queries/first-leg", {**travel, "reservationId": reservation})
 
-    direct = first(Client(base, token=SERVICE_TOKEN), reservation_id)
-    assert (direct["status"], direct["reservationId"]) == ("DirectShelter", reservation_id), direct
-    for caller in (Client(base), Client(base, token="not-a-token"), coordinator):
-        refused = first(caller, reservation_id)
+def first_leg(client, travel, reservation_id):
+    return client.query("routing/queries/first-leg", {**travel, "reservationId": reservation_id})
+
+
+def safe_first_leg_only(callers, travel, hold):
+    """The safe first leg stays available, and the reservation is neither used nor confirmed."""
+    for caller in callers:
+        refused = first_leg(caller, travel, hold["reservationId"])
         assert (refused["status"], refused["reservationId"]) == ("ShelterPending", None), refused
         assert refused["route"]["status"] == "Eligible" and refused["route"]["destination"]["kind"] != "shelter", refused
         assert refused["reasons"][0]["code"] == "ReservationAccessDenied", refused
-        assert option["shelterId"] not in json.dumps(refused), refused
-        assert refused == first(caller, "guessed-reservation"), "the answer does not confirm that a reservation exists"
+        assert hold["shelterId"] not in json.dumps(refused), refused
+        assert refused == first_leg(caller, travel, "guessed-reservation"), "the answer confirms no reservation"
+
+
+def first_leg_scope(base, tokens):
+    """A reservation is used only for the authorized service. Everyone else still gets the safe first leg."""
+    coordinator = Client(base, token=tokens["coordinator-42"])
+    travel, hold = book_first_leg(coordinator)
+    direct = first_leg(Client(base, token=SERVICE_TOKEN), travel, hold["reservationId"])
+    assert (direct["status"], direct["reservationId"]) == ("DirectShelter", hold["reservationId"]), direct
+    safe_first_leg_only((Client(base), Client(base, token="not-a-token"), coordinator), travel, hold)
 
 
 def service_scope(base, tokens):
@@ -483,6 +492,67 @@ def explicit_demo(port):
                     "needs": {"places": 1, "accessiblePlaces": 0}, "groupPlanRef": None})
 
 
+def instruction_operations(client, status, code):
+    """Every Routing operation behind the service credential gives the same refusal."""
+    subject = {"kind": "shelter-assignment", "id": SUBJECT}
+    for name in ("route-instruction", "route-restrictions", "route-transport"):
+        client.query("routing/queries/" + name, subject, status, code)
+    client.query("routing/queries/route-outbox", {"after": 0}, status, code)
+    for name in ("publish-route", "withdraw-route"):
+        client.call("routing/commands/" + name, {"commandId": "no-access-" + name, "subject": subject}, status, code)
+
+
+def explicit_routing_demo(port):
+    """Without a token hash, Routing's instruction operations are open only when `demo` is selected explicitly."""
+    unset = {"Routing__PublicationToken": None, "Routing__PublicationTokenSha256": None}
+    with TemporaryDirectory(prefix="routing-mode-", dir=ARTIFACTS) as directory:
+        state = Path(directory)
+
+        def services(**changes):
+            return start_services(port, state, sheltering=True, overrides={**unset, **changes})
+
+        with services() as base:
+            client = Client(base)
+            client.command("open-shelter-assignment", {
+                "commandId": "open-case-31", "incidentId": INCIDENT, "caseId": CASE, "legId": LEG,
+                "needs": {"places": 1, "accessiblePlaces": 0}, "groupPlanRef": None})
+            travel, hold = book_first_leg(client)
+            client.configure("shelter-a", "more-places", resources={"places": 8, "accessiblePlaces": 2, "intakePerHour": 6})
+            held = book(client, "book-mode", "shelter-a")
+            current = reconcile(client, "publish-mode", held["version"])
+            assert current["state"] == "Current", current
+            events = route_outbox(client)
+
+        for missing in (None, ""):
+            with services(Routing__InstructionAccess=missing) as base:
+                client = Client(base)
+                for caller in (client, Client(base, token="not-a-token")):
+                    instruction_operations(caller, 403, "PublicationAccessNotConfigured")
+                safe_first_leg_only([client], travel, hold)
+                direct = client.query("routing/queries/destination-route", {
+                    **travel, "destinationKind": "exit", "destinationId": "exit-north"})
+                assert direct["status"] == "Eligible", "route checks without instructions stay open"
+                # The coordinator sees a service configuration problem, and the route is not shown as current.
+                unknown = instruction(client)
+                assert (unknown["state"], unknown["reason"]) == ("PublicationUnknown", "RoutingAccessDenied"), unknown
+                reconcile(client, "publish-without-access", held["version"], 503, "RoutingAccessDenied")
+
+        # A token hash always wins over the demo setting.
+        token_hash = hashlib.sha256(SERVICE_TOKEN.encode()).hexdigest()
+        with services(Routing__InstructionAccess="demo", Routing__PublicationToken=SERVICE_TOKEN,
+                      Routing__PublicationTokenSha256=token_hash) as base:
+            instruction_operations(Client(base), 401, "ServiceAuthenticationRequired")
+            assert instruction(Client(base)) == current, "the service token still works"
+        try:
+            with services(Routing__InstructionAccess="Demo "):
+                raise AssertionError("Routing must reject an unknown access setting")
+        except RuntimeError as error:
+            assert "Routing:InstructionAccess" in str(error), error
+
+        with services() as base:
+            assert instruction(Client(base)) == current and route_outbox(Client(base)) == events
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5880)
@@ -560,6 +630,7 @@ def main():
         with start_services(args.port, state, sheltering=True) as base:
             withdraw_closed_route(Client(base, token=SERVICE_TOKEN), held)
     explicit_demo(args.port)
+    explicit_routing_demo(args.port)
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
           "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
@@ -567,7 +638,7 @@ def main():
           "service credential, each account read only its own scope and a plan "
           "under review blocked publication and put the published route up for withdrawal. "
           "Closures on a published route did the same, and closures elsewhere did not. "
-          "Without accounts, account operations were open only in the explicit demo mode.")
+          "Without accounts or a token hash, operations were open only in the explicit demo modes.")
 
 
 if __name__ == "__main__":
