@@ -119,12 +119,17 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
         return status;
     }
 
-    internal Task<TravelSubject> ReadSubject(string incidentId, string? groupId, CancellationToken cancellation)
+    /// <summary>
+    /// Reads a group with <paramref name="groupingCredential"/>, chosen for the caller. A refusal by Grouping becomes one
+    /// answer, so it does not show whether the group exists.
+    /// </summary>
+    internal Task<TravelSubject> ReadSubject(string incidentId, string? groupId, string? groupingCredential,
+        CancellationToken cancellation)
     {
         var path = groupId is null ? "queries/incident"
             : $"queries/evacuation-groups/{Uri.EscapeDataString(groupId)}?incidentId={Uri.EscapeDataString(incidentId)}";
         return Read<TravelSubject>(new Uri(sources.Management, path), cancellation, "TravelSubjectUnavailable",
-            groupId is null ? null : sources.GroupingReadToken);
+            groupId is null ? null : groupingCredential, deniedCode: groupId is null ? null : "TravelSubjectAccessDenied");
     }
 
     private static string Time(DateTimeOffset at) => Uri.EscapeDataString(at.ToString("O"));
@@ -133,11 +138,11 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
     private async Task<T> Read<T>(Uri uri, CancellationToken cancellation, string code = "DestinationCatalogUnavailable",
-        string? bearer = null) where T : class =>
-        await ReadResponse<T>(uri, cancellation, code, bearer) ?? throw Unavailable(code);
+        string? bearer = null, string? deniedCode = null) where T : class =>
+        await ReadResponse<T>(uri, cancellation, code, bearer, deniedCode: deniedCode) ?? throw Unavailable(code);
 
     private async Task<T?> ReadResponse<T>(Uri uri, CancellationToken cancellation, string code, string? bearer = null,
-        string? notFoundCode = null) where T : class
+        string? notFoundCode = null, string? deniedCode = null) where T : class
     {
         try
         {
@@ -150,6 +155,8 @@ internal sealed class DestinationQueries(HttpClient http, DestinationSources sou
                 problem.TryGetProperty("code", out var reason) && reason.ValueKind == JsonValueKind.String &&
                 reason.GetString() == notFoundCode)
                 return null;
+            if (deniedCode is not null && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                throw new RoutingException(403, deniedCode, "The caller may not read this group.");
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<T>(cancellation) ?? throw Unavailable(code);
         }

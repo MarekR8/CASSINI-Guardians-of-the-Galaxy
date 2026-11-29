@@ -15,6 +15,7 @@ from urllib.request import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from offline_demo import ARTIFACTS, LOCAL_HTTP, ROOT, build, start_services
+from sheltering_reservations_integration import INCIDENT, LEG, Client, reserve, target, use_fixtures
 
 
 def example(name):
@@ -119,6 +120,48 @@ def replay(url):
     return plan_path
 
 
+def routing_group_access(url, tokens, service_token):
+    """Routing must not use its own Grouping account for a caller who may not read the group."""
+    travel = {"incidentId": "incident-42", "legId": "leg-shelter", "groupRevision": 3, "caseIds": "case-15",
+              "at": "2026-11-27T19:20:00Z", "clearBy": "2026-11-27T19:58:00Z", "node": "pickup", "mode": "driving"}
+    operations = {"destination-route": {"destinationKind": "exit", "destinationId": "exit-north"}, "first-leg": {}}
+    for operation, extra in operations.items():
+        def route(group, status, code, token=None):
+            path = f"queries/{operation}?" + urlencode({**travel, **extra, "groupId": group})
+            return call(url, path, expected_status=status, code=code, token=token, service="routing")
+
+        for token in (None, "invalid-token", tokens["other"]):
+            refused = route("group-household", 403, "TravelSubjectAccessDenied", token)
+            assert refused == route("group-made-up", 403, "TravelSubjectAccessDenied", token), refused
+            assert not any(word in json.dumps(refused) for word in ("case-", "pickup", "Assisted")), refused
+        # A reader uses their own account. Only the verified service uses Routing's account.
+        for token in (tokens["planner"], service_token):
+            route("group-household", 422, "RequiredCareSplit", token)
+    safe = call(url, "queries/first-leg?" + urlencode({
+        "incidentId": "incident-42", "legId": "leg-exit", "node": "walk-start", "mode": "walking",
+        "at": travel["at"], "clearBy": travel["clearBy"]}), service="routing")
+    assert safe["status"] == "ShelterPending" and safe["route"]["status"] == "Eligible", safe
+
+
+def sheltering_group_flow(url, plan):
+    """Sheltering's service credential still lets Routing check the group for candidates, booking and publication."""
+    client, party = Client(url), ["case-15", "case-16"]
+    for case_id in party:
+        client.command("open-shelter-assignment", {
+            "commandId": "scoped-open-" + case_id, "incidentId": INCIDENT, "caseId": case_id, "legId": LEG,
+            "needs": {"places": 1, "accessiblePlaces": 1}, "groupPlanRef": plan})
+    client.configure("shelter-b", "scoped-b", resources={"places": 4, "accessiblePlaces": 2, "intakePerHour": 3})
+    option = client.candidates(party, mode="driving", groupId=plan["groupId"], groupRevision=3,
+                               transportId="transport-demo-north")["candidates"][0]
+    _, booked = reserve(client, "scoped-book", option["shelterId"], option["shelterVersion"],
+                        [target(client.assignment(case_id), option["route"]) for case_id in party], plan)
+    for item in booked["assignments"]:
+        published = client.command("reconcile-shelter-instruction", {
+            "commandId": "scoped-publish-" + item["caseId"], "incidentId": INCIDENT, "caseId": item["caseId"],
+            "legId": LEG, "expectedAssignmentVersion": item["version"]})
+        assert published["state"] == "Current", published
+
+
 def scoped_replay(port, state):
     state.mkdir()
     users = {"coordinator": ("incident-42", "coordinator"), "planner": ("incident-42", "reader"),
@@ -132,6 +175,10 @@ def scoped_replay(port, state):
     ]}), encoding="utf-8")
     os.environ["Grouping__OperatorsFile"] = str(operators.resolve())
     os.environ["Grouping__ReadToken"] = tokens["planner"]
+    service_token = secrets.token_urlsafe(32)
+    os.environ["Routing__PublicationToken"] = service_token
+    os.environ["Routing__PublicationTokenSha256"] = hashlib.sha256(service_token.encode()).hexdigest()
+    use_fixtures()
     register = example("household-split.json")["register"]
     care = example("care-handover.json")
     group_path = "queries/evacuation-groups/group-household?incidentId=incident-42"
@@ -152,10 +199,7 @@ def scoped_replay(port, state):
         call(url, "commands/record-care-handover", handover, token=tokens["field"])
         public_handover, = call(url, group_path, token=tokens["planner"])["handovers"]
         assert "authorizedBy" not in public_handover and "role" not in public_handover and public_handover["evidenceRef"]
-        routing_query = urlencode({"incidentId": "incident-42", "legId": "leg-shelter", "groupId": "group-household",
-                                   "groupRevision": 3, "caseIds": "case-15", "at": "2026-11-27T19:20:00Z",
-                                   "node": "pickup", "mode": "driving", "destinationKind": "exit", "destinationId": "exit-north"})
-        call(url, "queries/destination-route?" + routing_query, expected_status=422, code="RequiredCareSplit", service="routing")
+        routing_group_access(url, tokens, service_token)
         plan = call(url, "commands/approve-travel-plan", {**care["approve"], "expectedPlanRevision": 0}, token=tokens["coordinator"])
         assert plan["planRevision"] == 1
         assignment = call(url, "commands/open-shelter-assignment", {
@@ -164,6 +208,17 @@ def scoped_replay(port, state):
             "groupPlanRef": {"incidentId": "incident-42", "groupId": "group-household", "planRevision": 1},
         }, service="sheltering")
         assert assignment["assignment"]["status"] == "Pending"
+        sheltering_group_flow(url, {"incidentId": INCIDENT, "groupId": "group-household", "planRevision": 1})
+    # The open Routing demo access does not open Grouping: without a token hash no caller counts as a service.
+    del os.environ["Routing__PublicationToken"], os.environ["Routing__PublicationTokenSha256"]
+    with start_services(port, state, sheltering=True) as url:
+        call(url, "queries/route-outbox?after=0", service="routing")
+        for group in ("group-household", "group-made-up"):
+            call(url, "queries/destination-route?" + urlencode({
+                "incidentId": "incident-42", "legId": "leg-shelter", "groupId": group, "groupRevision": 3,
+                "caseIds": "case-15", "at": "2026-11-27T19:20:00Z", "clearBy": "2026-11-27T19:58:00Z",
+                "node": "pickup", "mode": "driving", "destinationKind": "exit", "destinationId": "exit-north"}),
+                expected_status=403, code="TravelSubjectAccessDenied", service="routing")
     stored = json.loads((state / "management.json").read_text(encoding="utf-8"))
     saved_handover, = stored["groups"]["group-household"]["handovers"]
     assert (saved_handover["authorizedBy"], saved_handover["role"]) == ("field", "field-operator")
@@ -187,7 +242,8 @@ def main():
                 plan = json.load(response)
             assert (plan["planRevision"], plan["reviewReason"]) == (3, "CaseVersionChanged"), plan
         scoped_replay(args.port, state / "scoped")
-    print("Grouping HTTP integration passed (SH-A02, SH-A03, revisions, replay, restart and incident scope).")
+    print("Grouping HTTP integration passed (SH-A02, SH-A03, revisions, replay, restart, incident scope "
+          "and Routing's group access).")
 
 
 if __name__ == "__main__":
