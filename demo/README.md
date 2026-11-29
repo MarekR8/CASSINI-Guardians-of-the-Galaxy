@@ -1,14 +1,20 @@
 # Animacja demo na slajd
 
-Zapętlona animacja (~17 s) zbudowana z prawdziwych widoków aplikacji. Mieszkaniec dostaje alert, otwiera aplikację, przyjmuje instrukcje i widzi trasę. Potem telefon zmniejsza się, leci na mapę koordynatora i staje się węzłem, do którego przypisano mieszkańca. Z węzła rysuje się wylosowana trasa, a obok pojawia się karta wyniku losowania z dashboardu.
+Zapętlona animacja (~26 s, teksty po angielsku) zbudowana z prawdziwych widoków aplikacji i wyniku modelu ewakuacji:
+
+1. Mieszkaniec dostaje alert, otwiera aplikację, przyjmuje instrukcje i widzi swoją trasę.
+2. Telefon leci na mapę koordynatora i zmienia się w węzeł, a potem w zwykłą cząstkę, której nie da się odróżnić od innych („One of 108,281 people”).
+3. Kamera oddala się na cały obszar modelu. Drogi barwią się według zatłoczenia, cząstki płyną głównymi przepływami do schronów, a panel pokazuje statystyki dla całego miasta.
 
 ## Stack
 
 | Narzędzie | Rola |
 | --- | --- |
-| [Playwright](https://playwright.dev) (`capture/capture.mjs`) | Zrzuty prawdziwego UI do `public/captures/` oraz `manifest.json` z pikselami trasy i węzła. |
-| [Remotion](https://www.remotion.dev) (`src/Demo.tsx`) | Animacja w React liczona klatka po klatce, podgląd w Studio i render MP4. |
-| ffmpeg dołączony do Remotion (`scripts/to-gif.mjs`) | MP4 → zapętlony GIF z paletą dla wideo. Nie trzeba niczego instalować. |
+| [Playwright](https://playwright.dev) (`capture/capture.mjs`) | Zrzuty prawdziwego UI do `public/captures/`: bliski i szeroki kadr mapy z granicami geograficznymi, ekrany telefonu, `manifest.json`. |
+| Model task 03 (`flows/export_flows.py`) | Uruchamia `experiments/routing/model.py` jako bibliotekę i zapisuje `flows.json`: obciążenie i zatłoczenie odcinków, kierunek ruchu, strumienie cząstek, węzły. Model zostaje bez zmian. |
+| [Remotion](https://www.remotion.dev) (`src/Demo.tsx`) | Animacja w React liczona klatka po klatce. Warstwa przepływów jest rysowana na `<canvas>`. |
+| ffmpeg dołączony do Remotion (`scripts/to-gif.mjs`) | Klatki PNG → zapętlony GIF z paletą dla wideo. |
+| `scripts/archive.mjs` | Kopiuje każdy render (GIF, MP4, źródło kompozycji) do `../.local/demo-renders/<data_godzina>/`. |
 
 Remotion jest darmowy dla osób prywatnych i firm do 3 pracowników ([licencja](https://www.remotion.dev/license)).
 
@@ -20,32 +26,40 @@ python scripts/offline_demo.py --data <nowy katalog>
 
 # 2. Tutaj
 npm install
-npx playwright install chromium   # jednorazowo
-npm run capture                   # zrzuty + manifest (kroki prezentacji 1, 3, 4)
-npm run studio                    # podgląd i przewijanie osi czasu w przeglądarce
-npm run render                    # out/demo.mp4 (1280×1080, 30 kl./s)
-npm run gif                       # out/demo.gif (960 px, 12 kl./s, ~12 MB)
+npx playwright install chromium                      # jednorazowo
+pip install -r ../experiments/routing/requirements.txt   # jednorazowo, dla modelu
+npm run capture     # zrzuty + manifest (kroki prezentacji 1, 3, 4)
+npm run flows       # wynik modelu ewakuacji → public/captures/flows.json (~40 s)
+npm run studio      # podgląd i przewijanie osi czasu w przeglądarce
+npm run render      # out/demo.mp4 (1280×1080, 30 kl./s)
+npm run gif         # klatki PNG → out/demo.gif (960 px, 15 kl./s, ~32 MB) + archiwum w .local/
 ```
 
-`npm run gif -- out/demo.mp4 out/x.gif --width 800 --fps 12` zmienia parametry GIF-a. Rozmiar, fps i powiększenie mapy ustawia `src/config.json`. Po zmianie proporcji uruchom ponownie `npm run capture`, bo mapa jest zrzucana w proporcjach kompozycji.
+Parametry GIF-a zmienisz tak: `npm run frames`, a potem `node scripts/to-gif.mjs out/frames out/x.gif --width 800 --fps 15`. Przy 800 px plik ma ok. 23 MB. GIF robimy z bezstratnych klatek, bo z MP4 wychodzi ok. 1,5 raza większy (szum kompresji zmienia każdy piksel w każdej klatce). Rozmiar, fps, szerokość panelu i obszar szerokiego kadru ustawia `src/config.json`. Po zmianie proporcji uruchom ponownie `capture` i `flows`.
 
 ## Co jest prawdziwe, a co złożone
 
 | Element | Źródło |
 | --- | --- |
-| Mapa, zalanie EMSR773, radar Sentinel‑1, trasa, węzeł OSM, karta wyniku | Żywy dashboard po krokach prezentacji 1, 3 i 4 (Routing, Situation). |
-| Ekrany aplikacji mieszkańca | Prawdziwa strona `/resident/` z podstawionymi odpowiedziami API. Management nie ma spraw ani alertów dla Walencji, więc stan alertu i postępu jest syntetyczny. Skrypt włącza przycisk, który poza scenariuszem `sample` jest wyłączony. |
-| Ekran blokady z powiadomieniem, pasek statusu, arkusz „Twoja trasa” | Narysowane w Remotion. Aplikacja mieszkańca nie pokazuje jeszcze trasy dla Walencji. Arkusz bierze cel i czas z karty wyniku, a mapę ze zrzutu dashboardu. |
+| Mapy, zalanie EMSR773, radar Sentinel‑1, trasa mieszkańca, liczby w panelu (ludność, węzły) | Żywy dashboard po krokach prezentacji 1, 3 i 4 (Routing, Situation). |
+| Zatłoczenie dróg, ruch cząstek, obłożenie schronów, czas wyjścia ze strefy, liczba osób z trasą | Model task 03 (logit‑SUE) z domyślnymi danymi: graf OSM, szacunek ludności GHSL, syntetyczne schrony i prognoza. To szacunki modelu, a schrony są syntetyczne. Zatłoczenie to szczytowy przepływ podzielony przez pieszą przepustowość odcinka. Cząstki idą wzdłuż głównych przepływów z czasami przejścia z uwzględnieniem zatłoczenia (time‑lapse). |
+| Ekrany aplikacji mieszkańca | Prawdziwa strona `/resident/` z podstawionymi odpowiedziami API. Management nie ma spraw ani alertów dla Walencji, więc stan alertu i postępu jest syntetyczny. |
+| Ekran blokady, pasek statusu, arkusz „Your route”, godziny w live feedzie | Narysowane w Remotion. Godziny są umowne. |
 
-Etykiety „ĆWICZENIE”, „symulacja nadania” EWSS i „SYMULACJA” przy punkcie docelowym zostają celowo, zgodnie z zasadami domeny.
+Etykiety „EXERCISE”, „simulated” i „simulated shelters” zostają celowo, zgodnie z zasadami domeny. W widoku koordynatora nikt nie jest wyróżniony: panel pokazuje tylko dane dla całego miasta.
 
 ## Edycja
 
 - Czasy scen: obiekt `T` na początku `src/Demo.tsx` (w klatkach). `T.end` to długość pętli.
-- Napisy scen: `CAPTIONS` na końcu `src/Demo.tsx`. Jeśli wolisz mówić je na głos, usuń `<Caption />`.
-- Kadr końcowy: `camEnd` (środek i powiększenie). Kartę wyniku przesuniesz w bloku „Dashboard result card”.
-- Inny kadr mapy albo trasa: zmień kroki prezentacji w `capture.mjs`. Animacja czyta pozycje z `manifest.json`.
+- Napisy scen: `CAPTIONS` na końcu `src/Demo.tsx`.
+- Kamera: kadry `K0` (telefon), `K1` (węzeł), `K2` (cały obszar) w sekcji „Geographic camera”.
+- Wygląd przepływów: `BANDS` (progi i kolory zatłoczenia), `SPEED` (sekundy modelu na klatkę), `PARTICLES`.
+- Liczba eksportowanych dróg i strumieni: `npm run flows -- --roads 12000 --streams 600`.
 
 ## Na slajdzie
 
-Plik ma 1280×1080 (ok. 2/3 szerokości slajdu 16:9 na pełną wysokość). W PowerPointzie lepiej wstawić MP4 (Odtwarzanie → Automatycznie, Odtwarzaj w pętli do zatrzymania): jest ostrzejsze i ~3× mniejsze od GIF-a. W Google Slides wideo nie zapętla się, więc tam użyj GIF-a.
+Plik ma 1280×1080 (ok. 2/3 szerokości slajdu 16:9 na pełną wysokość). W PowerPoincie wstaw MP4 (Odtwarzanie → Automatycznie, Odtwarzaj w pętli do zatrzymania): jest najpłynniejszy. W Google Slides wideo się nie zapętla, więc tam użyj GIF-a.
+
+## Język
+
+Teksty na animacji są po angielsku. Aplikacja zostaje po polsku. `capture.mjs` tłumaczy widoczne napisy strony mieszkańca w chwili zrzutu (słownik `EN`) i wypisuje ostrzeżenie `untranslated`, gdy trafi na nieznany polski tekst. Teksty narysowane w Remotion są w `src/Demo.tsx`.

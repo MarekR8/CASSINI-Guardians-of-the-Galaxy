@@ -2,5 +2,12 @@
   "width": 1280,
   "height": 1080,
   "fps": 30,
-  "mapOversample": 1.5
+  "mapOversample": 1.5,
+  "panelWidth": 430,
+  "wideBounds": [
+    -0.4717,
+    39.3956,
+    -0.3292,
+    39.4758
+  ]
 }
