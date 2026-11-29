@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sheltering_reservations_integration import (AT, CLEAR_BY, EXPIRES, INCIDENT, LEG, Client, reserve,
                                                 target, setup_group, use_fixtures)
 from offline_demo import ARTIFACTS, build, start_services
+from sheltering_stage_b import account_operations
 
 CASE = "case-31"
 SUBJECT = f"{INCIDENT}/{CASE}/{LEG}"
@@ -453,6 +454,35 @@ def withdraw_closed_route(client, held):
     assert [event[0] for event in route_events(client)] == ["RoutePublished.v1", "RouteWithdrawn.v1"]
 
 
+def explicit_demo(port):
+    """Without operator accounts, account operations are open only when `demo` is selected explicitly."""
+    for mode in ("readonly", None):
+        with TemporaryDirectory(prefix="sheltering-mode-", dir=ARTIFACTS) as directory:
+            state = Path(directory)
+            overrides = {"SiteCatalog__AccessMode": mode}
+            with start_services(port, state, sheltering=True, overrides=overrides) as base:
+                for token in (None, "not-a-token"):
+                    account_operations(base, token, 403, "OperatorAccountsNotConfigured")
+                client = Client(base)
+                shelters = client.shelters()
+                assert len(shelters) == 2, "public availability stays open"
+                client.command("configure-shelter", {
+                    **{key: shelters["shelter-a"][key] for key in (
+                        "shelterId", "name", "place", "stepFree", "status", "operatingWindow", "evidence", "resources")},
+                    "commandId": "readonly-catalog", "expectedVersion": shelters["shelter-a"]["version"]},
+                    403, "CatalogReadOnly")
+            # With accounts the same mode works for an authorized coordinator.
+            with start_services(port, state, sheltering=True, shelter_operators=True, overrides=overrides) as base:
+                tokens = json.loads((state / "operator-tokens.json").read_text(encoding="utf-8"))
+                account_operations(base, None, 401, "AuthenticationRequired")
+                coordinator = Client(base, token=tokens["coordinator-42"])
+                listed = coordinator.query("sheltering/queries/shelter-assignments", {"incidentId": INCIDENT})
+                assert listed["assignments"] == [], "nothing was written by the refused commands"
+                coordinator.command("open-shelter-assignment", {
+                    "commandId": "open-with-account", "incidentId": INCIDENT, "caseId": CASE, "legId": LEG,
+                    "needs": {"places": 1, "accessiblePlaces": 0}, "groupPlanRef": None})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=5880)
@@ -529,13 +559,15 @@ def main():
         stored.write_bytes(original)
         with start_services(args.port, state, sheltering=True) as base:
             withdraw_closed_route(Client(base, token=SERVICE_TOKEN), held)
+    explicit_demo(args.port)
     print("SH-T06 publication passed: a booking stayed pending until Routing published it, a failed publication left "
           "it pending, retries kept one route version, a transfer superseded route 1 with route 2, a closure withdrew "
           "the guidance, stale commands were rejected and the state survived a restart. With operator accounts only the "
           "incident's coordinator changed assignments and instructions, Routing accepted only Sheltering's "
           "service credential, each account read only its own scope and a plan "
           "under review blocked publication and put the published route up for withdrawal. "
-          "Closures on a published route did the same, and closures elsewhere did not.")
+          "Closures on a published route did the same, and closures elsewhere did not. "
+          "Without accounts, account operations were open only in the explicit demo mode.")
 
 
 if __name__ == "__main__":

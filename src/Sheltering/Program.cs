@@ -58,7 +58,8 @@ if (liveBus)
     builder.Services.AddSingleton<IEventConsumer>(services => services.GetRequiredService<InstructionBoard>());
     builder.Services.AddHostedService<EventSubscription>();
 }
-builder.Services.AddSingleton(new OperatorDirectory(builder.Configuration["Sheltering:OperatorsFile"], required: authenticateCatalog));
+builder.Services.AddSingleton(new OperatorDirectory(builder.Configuration["Sheltering:OperatorsFile"],
+    required: builder.Configuration["SiteCatalog:AccessMode"] != "demo"));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<AllocationCommands>();
 builder.Services.AddScoped<AllocationQueries>();
@@ -89,8 +90,8 @@ builder.Services.AddHttpClient<GroupingClient>(client =>
 var app = builder.Build();
 _ = app.Services.GetRequiredService<CatalogStore<Shelter>>();
 if (app.Services.GetRequiredService<OperatorDirectory>().Closed)
-    app.Logger.LogWarning("OIDC protects the shelter catalog only. Allocation, reception and instructions are refused " +
-        "until Sheltering:OperatorsFile is set.");
+    app.Logger.LogWarning("Allocation, reception and instructions are refused until Sheltering:OperatorsFile is set. " +
+        "Only the explicit demo mode (SiteCatalog:AccessMode) runs without accounts.");
 if (authenticateCatalog)
     app.UseAuthentication();
 app.Use(async (context, next) =>

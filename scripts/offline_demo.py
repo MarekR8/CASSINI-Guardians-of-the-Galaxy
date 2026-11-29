@@ -96,7 +96,11 @@ def start_services(port, data_dir, scenario="sample", city_directory=None, shelt
                            "Routing__PublicationTokenSha256": hashlib.sha256(token.encode()).hexdigest(),
                            "Sheltering__ReadToken": tokens["routing-reader"]}
             env.update({name: value for name, value in credentials.items() if name.casefold() not in configured_names})
-    env.update(overrides or {})  # tests only, for example an unreachable owner
+    # Tests only, for example an unreachable owner. None removes a setting, so the service uses its own default.
+    for name, value in (overrides or {}).items():
+        env.pop(name, None)
+        if value is not None:
+            env[name] = value
     children = []
     try:
         for directory, assembly, offset in services:
