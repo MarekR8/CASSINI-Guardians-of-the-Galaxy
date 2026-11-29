@@ -1,0 +1,8 @@
+# Legacy overlay. The sample catalog and Sheltering service are now in compose.yaml.
+services:
+  situation:
+    environment:
+      Demo__Scenario: sample
+  routing:
+    environment:
+      Demo__Scenario: sample

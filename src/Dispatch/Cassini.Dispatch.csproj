@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(EnableDispatchPostgres)' == 'true'">
+    <DefineConstants>$(DefineConstants);DISPATCH_POSTGRES</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(EnableDispatchRabbitMq)' == 'true'">
+    <DefineConstants>$(DefineConstants);DISPATCH_RABBITMQ</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(EnableDispatchPostgres)' == 'true'">
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(EnableDispatchRabbitMq)' == 'true'">
+    <PackageReference Include="RabbitMQ.Client" Version="7.2.2" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(EnableDispatchPostgres)' != 'true'">
+    <Compile Remove="PostgresDispatchPersistence.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Demo/RoadBounds.cs" Link="RoadBounds.cs" />
+    <Content Include="../../data/demo/ors/unit-positions.json" Link="unit-positions.json"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
