@@ -46,6 +46,20 @@ const manifest = { capturedAt: new Date().toISOString(), base: BASE, map: { widt
   const map = await page.$('.leaflet-container');
   await page.addStyleTag({ content: '.leaflet-control-container,.map-navigation,.map-north,[class*=badge]{display:none!important}' });
 
+  // Reframe so the route sits left of the stats panel the animation draws on the right.
+  const OS = config.mapOversample;
+  await page.evaluate(async ({ tl, br }) => {
+    const { getMap } = await import('/js/map.js'); // same module instance as the app
+    const map = getMap(), box = document.querySelector('.leaflet-container').getBoundingClientRect();
+    const r = [...document.querySelectorAll('.leaflet-container path')]
+      .filter(p => p.getAttribute('stroke') === '#8df0ce').map(p => p.getBoundingClientRect())
+      .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+    const corner = (x, y) => map.containerPointToLatLng([x - box.left, y - box.top]);
+    map.fitBounds(window.L.latLngBounds(corner(r.left, r.top), corner(r.right, r.bottom)),
+      { paddingTopLeft: tl, paddingBottomRight: br, animate: false });
+  }, { tl: [70 * OS, 130 * OS], br: [(config.panelWidth + 70) * OS, 70 * OS] });
+  await page.waitForTimeout(3000);
+
   // Route polylines (current route colour #8df0ce), sampled in map-element pixels.
   manifest.routes = await page.evaluate(() => {
     const box = document.querySelector('.leaflet-container').getBoundingClientRect();
@@ -64,14 +78,46 @@ const manifest = { capturedAt: new Date().toISOString(), base: BASE, map: { widt
   });
   if (!manifest.routes.length) throw new Error('No route polyline found on the map after step 4');
 
+  // Real numbers for the stats panel.
+  manifest.stats = await page.evaluate(async () => {
+    const get = async q => (await fetch('/api/' + q)).json();
+    const [network, snapshot] = await Promise.all([get('routing/queries/network'), get('situation/queries/snapshot')]);
+    const hazard = snapshot.hazards?.[0];
+    return { zoneCounts: network.city?.zoneCounts, roadCount: network.city?.roadCount, revision: snapshot.revision,
+      hazardProduct: hazard?.productId, hazardObservedAt: hazard?.observedAt };
+  });
+
   await map.screenshot({ path: out('map-route.png') });
-  // Hide the route and its casing (same geometry) so the animation can draw it itself.
-  await page.evaluate(() => {
+
+  // Hide what the animation draws itself: the route with its casing (same geometry) and the node-zone overlay
+  // (city-nodes.svg, hair-thin ticks once stretched; flows/export_flows.py exports the nodes as points instead).
+  // Returns the geographic bounds of the map element, so the animation can place model data on the capture.
+  const prepare = () => page.evaluate(async () => {
     const paths = [...document.querySelectorAll('.leaflet-container path')];
     const ds = new Set(paths.filter(p => p.getAttribute('stroke') === '#8df0ce').map(p => p.getAttribute('d')));
     paths.filter(p => ds.has(p.getAttribute('d'))).forEach(p => { p.style.display = 'none'; });
+    document.querySelectorAll('.leaflet-container img[src*="city-nodes"]').forEach(img => { img.style.display = 'none'; });
+    const { getMap } = await import('/js/map.js');
+    const map = getMap(), size = map.getSize();
+    const nw = map.containerPointToLatLng([0, 0]), se = map.containerPointToLatLng([size.x, size.y]);
+    return { west: nw.lng, north: nw.lat, east: se.lng, south: se.lat };
   });
+  manifest.map.geo = await prepare();
+  // Route points in geographic coordinates as well (the camera works in lon/lat).
+  const g = manifest.map.geo;
+  manifest.routeGeo = manifest.routes[0].points.map(([x, y]) =>
+    [g.west + x / MAP_W * (g.east - g.west), g.north - y / MAP_H * (g.north - g.south)]);
   await map.screenshot({ path: out('map-base.png') });
+
+  // Wide frame: the whole model window (bounds of the task 03 graph), again left of the panel.
+  await page.evaluate(async ({ bounds, tl, br }) => {
+    const { getMap } = await import('/js/map.js');
+    getMap().fitBounds(window.L.latLngBounds([bounds[1], bounds[0]], [bounds[3], bounds[2]]),
+      { paddingTopLeft: tl, paddingBottomRight: br, animate: false });
+  }, { bounds: config.wideBounds, tl: [20 * OS, 20 * OS], br: [(config.panelWidth + 20) * OS, 20 * OS] });
+  await page.waitForTimeout(3500);
+  manifest.wide = { width: MAP_W, height: MAP_H, geo: await prepare() };
+  await map.screenshot({ path: out('map-wide.png') });
 
   const result = await page.$('.presentation-result');
   if (result) await result.screenshot({ path: out('result-card.png') });
@@ -89,8 +135,35 @@ const states = {
   'phone-moving': { alerts: [alert], progress: 'Moving' },
   'phone-exit': { alerts: [alert], progress: 'ExitConfirmed' },
 };
+const EN = {
+  'Centrum informacji dla mieszkańców': 'Resident information centre',
+  'Ćwiczenie': 'Exercise',
+  'Ewakuacja': 'Evacuation',
+  'Obszar ćwiczenia · Walencja': 'Exercise area · Valencia',
+  'Aktywny alert powodziowy': 'Active flood alert',
+  'Brak aktywnego alertu': 'No active alert',
+  'Tutaj pojawi się komunikat dla mieszkańców.': 'Messages for residents will appear here.',
+  'Jeśli potrzebujesz transportu, sprawdź informacje w sekcji pomocy.': 'Need transport? See the assistance section.',
+  'Sprawdź pomoc w ewakuacji': 'Evacuation assistance',
+  'Pomoc w ewakuacji': 'Assistance',
+  'Punkt odbioru zostanie wyznaczony przez system na podstawie Twojego położenia.':
+    'The system assigns a pickup point based on your location.',
+  'Brak wyznaczonego punktu odbioru.': 'No pickup point assigned.',
+  'Potwierdzenie wyjścia': 'Leaving the zone',
+  'Zgłoś opuszczenie strefy, gdy już z niej wyjdziesz.': 'Report when you are out of the zone.',
+  'Zgłoszenie jest zapisane w systemie koordynatora.': 'Your report is with the coordinator.',
+  'Oczekuje na przyjęcie instrukcji': 'Waiting for you to accept instructions',
+  'Przyjmij instrukcje': 'Accept instructions',
+  'Instrukcje przyjęte': 'Instructions accepted',
+  'Zgłoś rozpoczęcie ewakuacji': 'I am leaving now',
+  'Ewakuacja rozpoczęta': 'Evacuation started',
+  'Zgłoś opuszczenie strefy': 'I am out of the zone',
+  'System przyjął zgłoszenie opuszczenia strefy.': 'Exit confirmed.',
+};
 for (const [name, s] of Object.entries(states)) {
   const page = await browser.newPage({ bypassCSP: true, viewport: PHONE, deviceScaleFactor: 3 });
+  // Stop the 5 s refresh so it cannot re-render Polish text between translation and screenshot.
+  await page.addInitScript(() => { window.setInterval = () => 0; });
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname.replace(/^\/api\//, '');
     const body = {
@@ -108,6 +181,21 @@ for (const [name, s] of Object.entries(states)) {
   // The page disables the button outside sample scenarios; enable it so the capture shows the live affordance.
   await page.addStyleTag({ content: '.demo-panel{display:none!important}' });
   await page.evaluate(() => { document.getElementById('progress').disabled = false; });
+  // English slide: translate the visible Polish strings in place (the app itself stays Polish).
+  const untranslated = await page.evaluate(dict => {
+    const left = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      const text = node.textContent.trim();
+      if (!text || node.parentElement.closest('[hidden], .demo-panel, #route-panel, select')) continue;
+      const meta = /^Komunikat ćwiczeniowy CASSINI · (\d+) paź (\d{4}), (\d+:\d+) UTC$/.exec(text);
+      if (dict[text]) node.textContent = dict[text];
+      else if (meta) node.textContent = `CASSINI exercise message · ${meta[1]} Oct ${meta[2]}, ${meta[3]} UTC`;
+      else if (/[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]|\b(i|w|z|na|do|się)\b/.test(text)) left.push(text);
+    }
+    return left;
+  }, EN);
+  if (untranslated.length) console.warn(name, 'untranslated:', untranslated);
   await page.screenshot({ path: out(name + '.png'), fullPage: true });
   manifest[name + 'Height'] = await page.evaluate(() => document.documentElement.scrollHeight);
   // Button position (CSS px) for the tap animation.
