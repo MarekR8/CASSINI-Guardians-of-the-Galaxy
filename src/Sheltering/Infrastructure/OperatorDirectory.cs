@@ -20,7 +20,8 @@ internal interface ICoordinatorCommand
 /// <summary>
 /// Stage B role boundary for reception, allocation and publication. Accounts come from <c>Sheltering:OperatorsFile</c>, which holds only SHA-256
 /// hashes of bearer tokens and is generated outside Git for each exercise. Authority comes from the token, never from
-/// the request body. Without the file, the Stage A exercise runs unauthenticated with synthetic roles.
+/// the request body. Without the file, the Stage A exercise runs unauthenticated with synthetic roles, unless
+/// accounts are required (the catalog uses OIDC): then every operation that needs an account is refused.
 /// </summary>
 internal sealed class OperatorDirectory
 {
@@ -33,9 +34,11 @@ internal sealed class OperatorDirectory
         string? TokenSha256);
 
     private readonly Dictionary<string, OperatorIdentity>? byHash;
+    private readonly bool required;
 
-    internal OperatorDirectory(string? path)
+    internal OperatorDirectory(string? path, bool required)
     {
+        this.required = required;
         if (string.IsNullOrWhiteSpace(path))
             return;
         using var document = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -54,11 +57,15 @@ internal sealed class OperatorDirectory
         }
     }
 
-    internal bool Enabled => byHash is not null;
+    /// <summary>Accounts are required but not configured, so the operations that need them are refused.</summary>
+    internal bool Closed => required && byHash is null;
 
-    /// <summary>The caller, or null when authentication is not configured.</summary>
+    /// <summary>The caller, or null when the open exercise runs without accounts.</summary>
     internal OperatorIdentity? Authenticate(HttpContext context)
     {
+        if (Closed)
+            throw new SiteCatalogError(403, "OperatorAccountsNotConfigured",
+                "Configure Sheltering:OperatorsFile to use this operation together with OIDC.");
         if (byHash is null)
             return null;
         var header = context.Request.Headers.Authorization.ToString();

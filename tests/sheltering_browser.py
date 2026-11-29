@@ -60,6 +60,15 @@ def journey(page, base, tokens, shots):
     expect(page.locator("#sheltering-status")).to_have_attribute("data-stale", "false")
     shot("1-anonymous")
 
+    # OIDC mode without an accounts file (stubbed response): the panel says why the data is closed.
+    closed = "**/api/sheltering/queries/shelter-assignments**"
+    page.route(closed, lambda route: route.fulfill(
+        status=403, content_type="application/json", body='{"code": "OperatorAccountsNotConfigured"}'))
+    page.click("#sheltering-token-clear")
+    expect(table).to_contain_text("Konta operatorów nie są skonfigurowane")
+    expect(rows).to_have_count(0)
+    page.unroute(closed)
+
     client = owners.Client(base, token=tokens["coordinator-42"])
     expected = assignments(client)
     states = instruction_states(client, expected)

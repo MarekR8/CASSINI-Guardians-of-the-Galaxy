@@ -124,10 +124,11 @@ When `Sheltering:OperatorsFile` is set, the reception, allocation and instructio
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `AuthenticationRequired` | 401 | No token, or a token that matches no account |
+| `OperatorAccountsNotConfigured` | 403 | `SiteCatalog:AccessMode=oidc` is set without `Sheltering:OperatorsFile`. The reception, allocation and instruction commands and queries are refused for every caller. |
 | `RoleNotPermitted` | 403 | Only a shelter operator reports admissions and departures. Only a coordinator opens, reserves, reassigns, invalidates and releases assignments and reconciles instructions. The role may also not be allowed to read this data (see below). |
 | `ShelterNotAssigned`, `IncidentNotAssigned` | 403 | Outside the account's shelters or incident |
 
-A coordinator command is refused when any incident it refers to, including each person in a batch and the `groupPlanRef`, is outside the account. The check runs before the receipt lookup, so a retry needs the same authority. `configure-shelter` uses `SiteCatalog:AccessMode` instead.
+A coordinator command is refused when any incident it refers to, including each person in a batch and the `groupPlanRef`, is outside the account. The check runs before the receipt lookup, so a retry needs the same authority. `configure-shelter` uses `SiteCatalog:AccessMode` instead. The two kinds of token are separate: an OIDC token is not an operator account, and an account token cannot change the catalog. One request carries one token. Without the accounts file, `oidc` mode refuses the account operations, while the catalog and `shelter-availability` still work. In `demo` and `readonly` modes these operations stay open without the file, so use them only for a local exercise.
 
 Reads need an explicit `incidentId` that matches the account, except `allocation-outbox`, which has no such parameter:
 

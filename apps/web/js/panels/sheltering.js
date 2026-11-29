@@ -28,6 +28,8 @@ const siteReasons = {
   SituationUnavailable: 'brak bieżących danych', Overcommitted: 'przekroczono limity', NoAvailablePlaces: 'brak miejsc',
 };
 
+const noAccounts = 'Konta operatorów nie są skonfigurowane, więc te dane są zablokowane.';
+
 export function initSheltering() {
   const panel = $('sheltering-panel');
   const status = $('sheltering-status');
@@ -110,7 +112,8 @@ export function initSheltering() {
         optional('sheltering', 'queries/shelter-assignments?incidentId=' + incident),
       ]);
       // A refusal is a known answer and is shown as such; any other failure makes the whole read stale.
-      const denied = !allocation.ok && [401, 403].includes(allocation.status) ? allocation.status : null;
+      const denied = !allocation.ok && [401, 403].includes(allocation.status)
+        ? { status: allocation.status, code: allocation.code } : null;
       if (!allocation.ok && !denied) throw new Error('Assignments unavailable');
       const assignments = allocation.ok ? allocation.body : { revision: null, assignments: [] };
       // Reception needs an operator token when the Stage B role boundary is on; a refusal is shown, not hidden.
@@ -179,6 +182,7 @@ export function initSheltering() {
     if (!last.reception.ok) {
       list.replaceChildren(record('Przyjęcia', last.reception.status === 401
         ? 'Podaj token operatora schronienia albo koordynatora, aby zobaczyć przyjęcia.'
+        : last.reception.code === 'OperatorAccountsNotConfigured' ? noAccounts
         : last.reception.status === 403 ? 'Ten token nie obejmuje tego incydentu.' : 'Brak odczytu przyjęć.'));
       return;
     }
@@ -202,7 +206,8 @@ export function initSheltering() {
   }
 
   function deniedText() {
-    return last.denied === 401 ? 'Podaj token koordynatora albo operatora schronienia, aby zobaczyć przydziały.'
+    if (last.denied.code === 'OperatorAccountsNotConfigured') return noAccounts;
+    return last.denied.status === 401 ? 'Podaj token koordynatora albo operatora schronienia, aby zobaczyć przydziały.'
       : 'Ten token nie pozwala zobaczyć przydziałów w tym incydencie.';
   }
 
