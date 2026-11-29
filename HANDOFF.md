@@ -335,6 +335,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - The largest known access gap is personal data from checkpoint 12. `destination-route` and `first-leg` return the node and mobility of the requested cases without checking the caller. Routing can also read a group with its own `Grouping:ReadToken` for any caller. Management's `incident` and `cases` queries and Dispatch's `assignments` query are open too. Gateway sign-in limits these only for requests through the Gateway, and only when it is on.
   - The other limits from checkpoints 10 and 12 to 22 remain.
 
+- CI on `fe31927` (checkpoint 23): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Start closing the personal data gap from checkpoint 12 with one small part: Routing must not use its own Grouping credential for a caller who may not read that group. First reproduce it with Grouping accounts on: an anonymous `destination-route` or `first-leg` with a known `groupId` must not reveal members' nodes, mobility or care links. Then choose the smallest safe check. Either pass the caller's own Grouping credential on, or require the service credential before Routing uses its own one. Sheltering already sends its publication token on every Routing call, so check that candidates, bookings and publication still work. Keep the answer the same for a real and a made-up group, and keep the safe first leg for callers who do not use a group. List the remaining open reads in Management, Dispatch and Routing (for individual cases), with their callers, as a separate plan. Protecting them affects the dashboard, Dispatch and the Android client, so agree on that plan before changing them.
