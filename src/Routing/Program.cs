@@ -153,7 +153,11 @@ app.MapGet("/health/ready", () => Results.Ok(new { service = "routing" }));
 var queries = app.MapGroup("/queries");
 if (destinationsEnabled)
 {
-    var publicationAccess = new PublicationAccess(app.Configuration["Routing:PublicationTokenSha256"]);
+    var publicationAccess = new PublicationAccess(app.Configuration["Routing:PublicationTokenSha256"],
+        app.Configuration["Routing:InstructionAccess"]);
+    if (publicationAccess.Closed)
+        app.Logger.LogWarning("Shelter instructions are refused until Routing:PublicationTokenSha256 is set. " +
+            "Only an explicit Routing:InstructionAccess=demo runs without it.");
     queries.MapGet("/destinations", (string? incidentId, DateTimeOffset? at, DestinationQueries handler,
         CancellationToken cancellation) => handler.GetDestinations(incidentId, at, cancellation));
     queries.MapGet("/destination-route", ([AsParameters] DestinationRouteRequest travel, string? destinationKind,

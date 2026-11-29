@@ -19,5 +19,6 @@ services:
 
   routing:
     environment:
+      Routing__InstructionAccess: ""
       Routing__PublicationTokenSha256: ${CASSINI_PUBLICATION_TOKEN_SHA256:?Set CASSINI_PUBLICATION_TOKEN_SHA256}
       Sheltering__ReadToken: ${CASSINI_ASSIGNMENT_READ_TOKEN:?Set CASSINI_ASSIGNMENT_READ_TOKEN}
