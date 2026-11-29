@@ -305,6 +305,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
   - OIDC with accounts was not tested in Compose.
   - The other limits from checkpoints 10 and 12 to 20 remain.
 
+- CI on `6e58718` (checkpoint 21): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Make open account operations an explicit choice. Today they are open without `Sheltering:OperatorsFile` in `readonly` mode, which is also the default when `SiteCatalog:AccessMode` is not set. Only `demo` should keep them open without the file. In `readonly` and `oidc` modes they should be refused with `OperatorAccountsNotConfigured`, while public reads keep working. Start with failing tests for a missing mode and for `readonly`, and keep the launcher and Compose sample on explicit `demo`. First find every script, test, document and overlay that starts Sheltering without setting the mode, and update it in the same checkpoint. Then review whether Routing's instruction endpoints, which are open without a publication token hash, need the same explicit choice, and record that as a separate step.
