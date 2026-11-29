@@ -14,6 +14,7 @@ from threading import Thread
 from time import time
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +99,54 @@ def write(base, path, command, token=None, status=200, code=None):
         return body
 
 
+REF = {"incidentId": "incident-42", "caseId": "case-31", "legId": "leg-shelter"}
+# Every Sheltering operation that needs an operator account. `configure-shelter` uses OIDC instead.
+ACCOUNT_READS = {
+    "shelter-assignment": REF, "shelter-assignments": {"incidentId": "incident-42"}, "shelter-instruction": REF,
+    "shelter-candidates": {"incidentId": "incident-42"}, "allocation-evidence": {"incidentId": "incident-42"},
+    "allocation-outbox": {"after": 0}, "shelter-reception": {"incidentId": "incident-42"},
+    "shelter-reception-events": {},
+}
+ACCOUNT_COMMANDS = {
+    "open-shelter-assignment": {**REF, "needs": {"places": 1, "accessiblePlaces": 0}},
+    "reserve-shelter-places": {"assignments": [REF]}, "reassign-shelter-places": {"assignments": [REF]},
+    "invalidate-shelter-assignment": REF, "release-shelter-reservation": REF, "reconcile-shelter-instruction": REF,
+    "confirm-shelter-admission": {"shelterId": "shelter-a", "incidentId": "incident-42"},
+    "confirm-shelter-departure": {"shelterId": "shelter-a", "incidentId": "incident-42"},
+}
+
+
+def account_operations(base, token, status, code):
+    """Calls each account operation and expects the same refusal from all of them."""
+    headers = {"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})}
+    calls = [(f"queries/{name}?{urlencode(args)}", None) for name, args in ACCOUNT_READS.items()]
+    calls += [(f"commands/{name}", {**body, "commandId": "no-accounts-" + name}) for name, body in ACCOUNT_COMMANDS.items()]
+    for path, body in calls:
+        data = None if body is None else json.dumps(body).encode()
+        try:
+            response = LOCAL_HTTP.open(Request(f"{base}/api/sheltering/{path}", data=data, headers=headers), timeout=10)
+        except HTTPError as error:
+            response = error
+        with response:
+            payload = json.load(response)
+            assert (response.status, payload.get("code")) == (status, code), (path, response.status, payload)
+
+
+def with_accounts(base, tokens, coordinator_jwt, shelter_command):
+    """Accounts and OIDC stay separate: neither token works for the other's operations."""
+    account_operations(base, None, 401, "AuthenticationRequired")
+    account_operations(base, coordinator_jwt, 401, "AuthenticationRequired")
+    write(base, SHELTER, {**shelter_command, "commandId": "account-token"}, tokens["coordinator-42"], 401)
+    headers = {"Authorization": "Bearer " + tokens["coordinator-42"]}
+    url = base + "/api/sheltering/queries/shelter-assignments?incidentId=incident-42"
+    with LOCAL_HTTP.open(Request(url, headers=headers), timeout=10) as response:
+        assert json.load(response)["assignments"] == [], "nothing was written by the refused commands"
+    # An authorized command gets past the access check to the business rule.
+    write(base, "/api/sheltering/commands/reconcile-shelter-instruction",
+          {**REF, "commandId": "missing-assignment", "expectedAssignmentVersion": 1}, tokens["coordinator-42"], 404,
+          "AssignmentNotFound")
+
+
 def command(site, command_id, **updates):
     fields = {key: value for key, value in site.items() if key not in ("version", "commitments")}
     return {**fields, "commandId": command_id, "expectedVersion": site["version"], **updates}
@@ -168,6 +217,12 @@ def exercise(port, data, issuer, issue, postgres):
             assert close_result["item"]["status"] == "closed"
             write(base, SHELTER, {**update, "commandId": "stale-version"}, operator, 409, "VersionConflict")
 
+            # Without the accounts file these operations are refused, even with a valid OIDC coordinator.
+            for token in (None, "not-a-token", coordinator):
+                account_operations(base, token, 403, "OperatorAccountsNotConfigured")
+            with LOCAL_HTTP.open(base + "/api/sheltering/queries/shelter-availability", timeout=10) as response:
+                assert len(json.load(response)["shelters"]) == 2, "public availability stays open"
+
         point_path = data / "assembly-points.json"
         shelter_path = data / "shelters.json"
         if not postgres:
@@ -190,6 +245,10 @@ def exercise(port, data, issuer, issue, postgres):
             assert json.loads(point_path.read_text(encoding="utf-8")) == point_state
             assert json.loads(shelter_path.read_text(encoding="utf-8")) == shelter_state
 
+        with start_services(port, data, sheltering=True, shelter_operators=True) as base:
+            tokens = json.loads((data / "operator-tokens.json").read_text(encoding="utf-8"))
+            with_accounts(base, tokens, coordinator, update)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -207,7 +266,8 @@ def main():
         data = Path(directory)
         with identity_provider(data / "test-private.pem") as (issuer, issue):
             exercise(args.port, data, issuer, issue, args.postgres)
-    print("SH-T01 Stage B checks passed: authenticated scopes, resource-only changes, and restart recovery.")
+    print("SH-T01 Stage B checks passed: authenticated scopes, resource-only changes, restart recovery, and "
+          "closed account operations without the accounts file.")
 
 
 if __name__ == "__main__":
