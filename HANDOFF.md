@@ -318,6 +318,8 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - Review of Routing (code review, not changed here): when its shelter endpoints are enabled (not Valencia, and `Sheltering:BaseUrl` is set), a missing `Routing:PublicationTokenSha256` leaves the instruction reads, publication and withdrawal open, and lets any caller of `first-leg` use a reservation. No explicit demo mode is needed, so this is the same kind of gap. See the next step.
 - Still open: the limits from checkpoints 10 and 12 to 21, except the `readonly` gap, which is closed. The live board has no test of its own in the `oidc` and `readonly` modes without accounts.
 
+- CI on `885839f` (checkpoint 22): all 11 jobs passed in both the `push` and `pull_request` runs. Work on the next step has started.
+
 ## Next step
 
 Make Routing's open instruction endpoints an explicit choice too. Add a setting such as `Routing:InstructionAccess=demo`. Without a valid `Routing:PublicationTokenSha256`, only that explicit value should keep `publish-route`, `withdraw-route` and the four instruction queries open and let `first-leg` use a reservation. Otherwise refuse them with a clear code, such as `403 PublicationAccessNotConfigured`. If both are set, the token hash must win. `destination-route` and the safe first leg must keep working. Start with failing tests for a missing setting. Set the demo value explicitly in the launcher and the base Compose file, and check that it does not weaken `compose.protected.yaml`. Map the new refusal in Sheltering's `RoutingClient` so a coordinator sees a service configuration problem, as with `RoutingAccessDenied`. Document the upgrade effect.
