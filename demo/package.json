@@ -1,0 +1,25 @@
+{
+  "name": "cassini-demo-animation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "capture": "node capture/capture.mjs",
+    "flows": "python flows/export_flows.py",
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts EvacuationDemo out/demo.mp4",
+    "gif": "npm run frames && node scripts/to-gif.mjs out/frames out/demo.gif && node -e \"require('fs').rmSync('out/frames',{recursive:true})\" && node scripts/archive.mjs",
+    "archive": "node scripts/archive.mjs",
+    "frames": "remotion render src/index.ts EvacuationDemo out/frames --sequence --image-format=png"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.547",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.547"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "playwright": "^1.65.1",
+    "typescript": "^7.0.2"
+  }
+}
