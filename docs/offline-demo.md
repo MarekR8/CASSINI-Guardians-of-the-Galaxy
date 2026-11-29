@@ -1,8 +1,8 @@
 # CASSINI Offline
 
-Prezentacja odbywa się na [Walencji](../data/local/valencia.md) (powódź z 29 października 2024 r.). Scenariusz Warszawy i przełącznik między scenariuszami (`/ui/companion`) usunięto na develop. Scenariusz `sample` (Kłodzko) zostaje jako scenariusz testów integracyjnych, CI i katalogu schronień (`--sheltering`).
+Prezentacja odbywa się na [Walencji](../data/local/valencia.md) (powódź z 29 października 2024 r.). Scenariusz Warszawy i przełącznik między scenariuszami (`/ui/companion`) usunięto na develop. Scenariusz `sample` (Kłodzko) uruchamiany bez Dockera obejmuje teraz domyślnie katalog punktów zbiórki i usługę Sheltering. Walencja nie używa syntetycznego katalogu Kłodzka.
 
-Panel koordynatora działa na jednym komputerze z czterema niezależnymi usługami ASP.NET Core .NET 10 oraz bramą HTTP. Android ma własny scenariusz ćwiczeniowy działający bez bramy. Mieszkańcy, jednostki, zgłoszenia i detekcje użyte w ćwiczeniu są syntetyczne. Sieć dróg OSM, obserwacja Copernicus EMS i obrazy Sentinel‑1 to dane archiwalne przygotowane lokalnie.
+Panel koordynatora działa na jednym komputerze z niezależnymi usługami ASP.NET Core .NET 10 oraz bramą HTTP: pięć usług w `sample`, cztery w Walencji bez katalogu Sheltering. Android ma własny scenariusz ćwiczeniowy działający bez bramy. Mieszkańcy, jednostki, zgłoszenia i detekcje użyte w ćwiczeniu są syntetyczne. Sieć dróg OSM, obserwacja Copernicus EMS i obrazy Sentinel‑1 to dane archiwalne przygotowane lokalnie.
 
 ## Przygotowanie danych Walencji
 
@@ -75,6 +75,8 @@ Krok EWSS wysyła `POST /api/management/commands/ewss-alert` ([przykład](../con
 
 W scenariuszu `sample` (CI) wszystkie kroki są wykonywane: zgłoszenie, losowanie, prośba o transport, zamknięcie mostu, przeliczenie, postęp jednostki, łącze, EWSS, potwierdzenie wyjścia i brak wyjścia. Krok wyjścia wysyła `exit-confirmed` z pozycją węzła wyjścia oznaczoną jako symulacja (`mode: simulated`, `galileoUsed: false`, `osnma: none`, `egnos: unknown`), bo Management wymaga dowodu pozycji. Prawdziwą pozycję z Galileo dostarcza telefon (task 5).
 
+Standardowe `python scripts/offline_demo.py --test` uruchamia też `tests/sample_sheltering_flow.py` na osobnym, świeżym stanie domyślnego stosu. Jedna sesja obejmuje alert, losowanie, brak miejsc, przeplanowanie po zamknięciu mostu, potwierdzone wyjście, reguły opieki dla osobnej pary, rezerwację i publikację, zamknięcie schronienia, oczekiwanie na nowe miejsce, zmianę schronienia bez powrotu do strefy, przyjęcie i wyjazd. Rezerwacje powstają w Sheltering, a dowody trasy w Routing. Pozycje i raporty są syntetyczne; dla pary wymagającej transportu brak potwierdzonego okna pozostaje jawnym stanem eskalacji (nie jest symulowany odbiór przez jednostkę). Zapisane dowody planów Grouping są dostępne w `sample`, ale nie zastępują bieżącej weryfikacji.
+
 Syntetyczne detekcje i punkty trasy pochodzą z [valencia-review.synthetic.json](../apps/web/data/presentation/valencia-review.synthetic.json). Plik ma etykietę **SYMULACJA**, `imageProductId: presentation-synthetic-fixture` i `observedAt: 2024-10-31T18:03:00Z`. Nie jest obserwacją FlyPix. Prawdziwą detekcję z FlyPix importuje się osobno według [instrukcji Walencji](../data/local/valencia.md#flypix-w-przeglądarce).
 
 Poza trybem prezentacji te same operacje są dostępne ręcznie. **Wskaż punkty trasy** służy do testowej trasy pieszej. **Weryfikacja detekcji** zatwierdza lub odrzuca detekcje. **Radar Sentinel‑1** przełącza obraz z 19 i 31 października, a **Pokaż strefy węzłów** pokazuje klasyfikację węzłów.
@@ -98,22 +100,42 @@ Mapa Walencji korzysta z lokalnych plików archiwalnych EMSR773 i Sentinel‑1. 
 
 ### Katalog punktów zbiórki i schronień (`sample`)
 
-Do ćwiczenia `sample` można dołączyć katalog SH-T01:
+W ćwiczeniu `sample` launcher domyślnie uruchamia katalog SH-T01:
 
 ```sh
-python scripts/offline_demo.py --sheltering --port 5480
+python scripts/offline_demo.py --scenario sample --port 5480
 ```
 
-W [panelu lokalnym](http://127.0.0.1:5480) rozwiń **Punkty zbiórki i schronienia**. Panel pojawia się tylko, gdy `GET /features` zwraca `{"sheltering": true}`, i nie występuje w Walencji. Scenariusz pokazuje punkt północny i dwa schronienia z syntetycznymi limitami, rezerwacjami i zajętością. Właściciele katalogów obsługują zmiany przez [komendy HTTP](sheltering-interfaces.md#sh-t01-site-catalog-and-destination-reads). Zamknięte schronienie zostaje w panelu, a Routing pomija je w liście kandydatów. Ta lista nie potwierdza przejezdności trasy.
+W [panelu lokalnym](http://127.0.0.1:5480) rozwiń **Punkty zbiórki i schronienia**. Panel pojawia się tylko, gdy `GET /features` zwraca `{"sheltering": true}`, i nie występuje w Walencji. Scenariusz pokazuje punkt północny i dwa schronienia z syntetycznymi limitami, rezerwacjami i zajętością. Właściciele katalogów obsługują zmiany przez [komendy HTTP](sheltering-interfaces.md#sh-t01-site-catalog-and-destination-reads). Zamknięte schronienie zostaje w panelu, a Routing pomija je w liście kandydatów. Ta lista nie potwierdza przejezdności trasy. Dotychczasowe `--sheltering` nadal wybiera ćwiczenie `sample` i dotychczasowy katalog stanu `artifacts/sheltering-demo`; `--scenario sample` zachowuje `artifacts/offline-demo`. Oba polecenia uruchamiają szósty proces na porcie Gateway + 5. Przy `--test` flaga nadal wybiera osobny zestaw testów katalogu i przyjęć.
 
-Przygotowanie obrazów i uruchomienie alternatywne (nakładka ma własny healthcheck, więc działa z `--wait`):
+Przygotowanie obrazów i uruchomienie alternatywne (podstawowy Compose zawiera teraz Sheltering i jego healthcheck):
 
 ```sh
-docker compose -p cassini-sheltering -f compose.yaml -f compose.sheltering.yaml build
-docker compose -p cassini-sheltering -f compose.yaml -f compose.sheltering.yaml up -d --no-build --pull never --wait
+docker compose -p cassini-sheltering build
+docker compose -p cassini-sheltering up -d --no-build --pull never --wait
 ```
 
-Ustaw `CASSINI_PORT` na wolny port, gdy zwykłe demo już działa na 5080. Test katalogów uruchom przez `python scripts/offline_demo.py --sheltering --test --port 5480`.
+Ustaw `CASSINI_PORT` na wolny port, gdy zwykłe demo już działa na 5080. Test katalogów uruchom przez `python scripts/offline_demo.py --sheltering --test --port 5480`. Dotychczasowa nakładka `compose.sheltering.yaml` pozostaje zgodna ze starszymi poleceniami. Nakładka `compose.valencia.yaml` wyłącza katalog Kłodzka, którego nie można traktować jako danych Walencji.
+
+#### Konta i tokeny w Compose
+
+Nakładka `compose.protected.yaml` włącza konta operatorów i tokeny usług w scenariuszu `sample`. Domyślne demo jej nie używa. Po zbudowaniu obrazów wygeneruj syntetyczne konta i losowe tokeny w nowym katalogu poza repozytorium:
+
+```sh
+python scripts/protected_config.py ../cassini-protected
+docker compose -p cassini-protected --env-file ../cassini-protected/protected.env -f compose.yaml -f compose.protected.yaml up -d --no-build --pull never --wait
+```
+
+- `operators.json` zawiera tylko skróty tokenów i jest montowany w Sheltering tylko do odczytu.
+- `operator-tokens.json` zawiera tokeny dla operatorów, a `protected.env` ustawienia usług. **Oba pliki są tajne.** Na Linuksie skrypt ogranicza dostęp do nich do właściciela, a na Windows obowiązują uprawnienia katalogu.
+- Skrypt nie wypisuje tokenów, nie używa istniejącego katalogu i nie zapisuje niczego w repozytorium poza ignorowanym `artifacts/`.
+- `--env-file` zastępuje domyślny `.env`. Jeśli używasz też `.env`, podaj najpierw `--env-file .env`, a potem drugi plik.
+- Gdy wartość jest pusta, Compose przerywa start. Bez pliku kont Sheltering nie działa, a `up --wait` kończy się błędem. **Zawsze używaj `--wait`**: Docker Desktop na Windows może utworzyć pusty katalog w miejscu brakującego pliku, a samo `up` może wtedy nie zgłosić błędu. Usuń taki katalog przed ponownym uruchomieniem. Błędny plik kont zatrzymuje Sheltering, a skrót w złym formacie zatrzymuje Routing. Jeśli token i skrót do siebie nie pasują, usługi się uruchomią, ale odczyty stanu trasy pokażą `PublicationUnknown`, a próby publikacji i wycofania zwrócą `503 RoutingAccessDenied`.
+- Aby zmienić tokeny, wygeneruj nowy katalog i uruchom polecenie Compose ponownie z jego `protected.env`. Stare tokeny przestaną działać.
+- Użytkownik z dostępem do Dockera może odczytać tokeny ze zmiennych kontenerów. To konta ćwiczeniowe, a nie system zarządzania tożsamością.
+- Nakładka chroni przydziały, przyjęcia, instrukcje i publikację tras. Nie włącza kont Grouping ani logowania w Gateway. Odczyty Management i Dispatch pozostają otwarte. `configure-shelter` w `sample` nadal działa w trybie `demo`.
+
+Nakładkę sprawdza `python tests/compose_protected.py` na zbudowanych obrazach. Ten test jest też częścią `python tests/sheltering_rehearsal.py --images-only`.
 
 #### Panel „Schronienia i przydziały” (SH-T07)
 
@@ -131,12 +153,12 @@ Każda kolumna tabeli pochodzi od innego właściciela:
 | Wyjście ze strefy | Management | |
 | Check-in w punkcie | brak | Żadna usługa nie prowadzi go jeszcze. Panel pisze „brak właściciela danych”. |
 | Rezerwacja | Sheltering | |
-| Opublikowana trasa | SH-T06 | Jeszcze nie podłączona. Panel pisze „nieopublikowana · SH-T06”. |
+| Opublikowana trasa | Routing (odczyt `sheltering/queries/shelter-instruction`) | Tylko stan `Current` daje „opublikowana · trasa N”. Pozostałe stany: „czeka na publikację”, „do wycofania”, „wymaga przeglądu · powód” (trasa jest opublikowana, ale jej odcinek zamknięto, zmienił się albo nie można go sprawdzić, albo plan grupy lub transport z Dispatch przestał ją potwierdzać), „wycofana · powód (trasa N)”, „brak instrukcji”, „stan publikacji nieznany” (Routing niedostępny albo nie można odczytać zamknięć dróg w Situation, planu w Grouping lub transportu w Dispatch), „brak odczytu instrukcji”. Przyciski **Opublikuj trasę** i **Wycofaj trasę** wysyłają `reconcile-shelter-instruction`; decyzję podejmuje Routing. |
 | Przyjęcie | Sheltering | |
 
-Wycofany przydział zawsze ma etykietę „wycofana”. Gdy odczyt się nie powiedzie albo Situation ma nowszą rewizję niż ta, przy której sprawdzono schronienia, panel podaje czas i rewizję ostatniego spójnego odczytu. Rezerwacje oznacza wtedy jako „ostatnio … (niepotwierdzone)” i ukrywa przyciski akcji.
+Wycofany przydział zawsze ma etykietę „wycofana”. Gdy odczyt się nie powiedzie albo Situation ma nowszą rewizję niż ta, przy której sprawdzono schronienia, panel podaje czas i rewizję ostatniego spójnego odczytu. Rezerwacje i opublikowane trasy oznacza wtedy jako „ostatnio … (niepotwierdzone)” i ukrywa przyciski akcji.
 
-Konta operatorów działają tylko wtedy, gdy Sheltering ma ustawione `Sheltering__OperatorsFile`. Wtedy przyjęcia odczytuje i zgłasza tylko posiadacz tokenu z tego pliku (granica ról SH-T05 Stage B). Token wpisuje się w polu **Token operatora ćwiczenia**. Panel trzyma go tylko w pamięci karty i wysyła wyłącznie w swoich zapytaniach.
+Konta operatorów działają tylko wtedy, gdy Sheltering ma ustawione `Sheltering__OperatorsFile`. Bez tego pliku są otwarte tylko wtedy, gdy wprost ustawiono `SiteCatalog__AccessMode=demo`, tak jak w launcherze i podstawowym Compose. W trybach `oidc` i `readonly`, a także bez ustawionego trybu (domyślnie `readonly`), przydziały, przyjęcia i instrukcje są zablokowane dla wszystkich (`403 OperatorAccountsNotConfigured`), a Sheltering zapisuje ostrzeżenie w logu przy starcie. Dostępność schronień i dotychczasowe zasady katalogu w każdym trybie się nie zmieniają. Token OIDC nie zastępuje tokenu operatora ani odwrotnie. Trybu `demo` bez pliku kont używaj tylko w lokalnym ćwiczeniu. Wtedy przyjęcia odczytuje tylko posiadacz tokenu z tego pliku, a zgłasza je operator danego schronienia (granica ról SH-T05 Stage B). Przydziały oraz publikację i wycofanie trasy zmienia tylko koordynator tego incydentu. Koordynator widzi wszystkie przydziały i instrukcje swojego incydentu, a operator tylko osoby z rezerwacją w jego schronieniach. Bez tokenu panel pokazuje punkty i schronienia, a zamiast przydziałów i grup prosi o token. Po zmianie tokenu od razu usuwa dane odczytane z poprzednim. Routing potrzebuje konta z rolą `assignment-reader`, którego token ustawia się w Routing jako `Sheltering__ReadToken`. Razem z kontami ustaw też token usługi do publikacji: `Routing__PublicationToken` w Sheltering i jego skrót SHA-256 `Routing__PublicationTokenSha256` w Routing. Bez skrótu dostęp jest otwarty tylko przy wprost ustawionym `Routing__InstructionAccess=demo`. Launcher (w trybie demo bez kont) i podstawowy Compose ustawiają tę wartość, a `compose.protected.yaml` ją wyłącza. Skrót ma zawsze pierwszeństwo, a inna wartość zatrzymuje Routing przy starcie. Bez skrótu i bez trybu demo Routing zwraca `403 PublicationAccessNotConfigured`, a `first-leg` nie używa rezerwacji i nadal wskazuje bezpieczny pierwszy etap, jeśli jest dostępny. W trybie demo bez skrótu Routing przyjmuje bezpośrednie `publish-route` i `withdraw-route` z pominięciem koordynatora, a także pokazuje każdemu `route-instruction` i `route-outbox`. Ze skrótem `first-leg` używa numeru rezerwacji tylko dla wywołania z tokenem usługi, a innym nadal wskazuje bezpieczny pierwszy etap. Testy z kontami operatorów ustawiają oba tokeny automatycznie: token publikacji jest losowany przy każdym starcie, a token odczytu raz dla każdego katalogu stanu. Token wpisuje się w polu **Token operatora ćwiczenia**. Panel trzyma go tylko w pamięci karty i wysyła wyłącznie w swoich zapytaniach.
 
 - Koordynator widzi wszystkie schronienia i nie może zgłaszać przyjęć.
 - Operator schronienia widzi i obsługuje tylko swoje schronienie.
@@ -158,9 +180,10 @@ python tests/sheltering_browser.py --screenshots artifacts/sheltering-browser
 `sheltering_rehearsal.py` buduje usługi raz, a każdy zestaw testów uruchamia na nowym katalogu stanu. Wynik każdego punktu SH-A zapisuje w `artifacts/sheltering-rehearsal.json`. Opcja `--images-only` działa tylko na gotowych obrazach, zawsze z `--no-build --pull never` i na pustych wolumenach:
 
 1. Uruchamia regresję `sample` na `compose.yaml`.
-2. Uruchamia ćwiczenie schronień na `compose.yaml` + `compose.sheltering.yaml`.
-3. Restartuje Situation i Sheltering, a potem sprawdza zachowany stan.
-4. Sprawdza, że kontener Sheltering w sieci `internal` nie łączy się z internetem.
+2. Uruchamia zintegrowany przepływ schronienia na świeżym domyślnym stosie `compose.yaml`.
+3. Uruchamia ćwiczenie katalogów schronień na zgodnej wstecz nakładce `compose.yaml` + `compose.sheltering.yaml`.
+4. Restartuje Situation i Sheltering, a potem sprawdza zachowany stan.
+5. Sprawdza, że kontener Sheltering w sieci `internal` nie łączy się z internetem.
 
 W CI robi to job `verify-sheltering-images`.
 
@@ -215,11 +238,11 @@ Realm zawiera czterech syntetycznych użytkowników ze wspólnym hasłem `CASSIN
 | `demo-coordinator` | `coordinator` | wszystkie | pełny |
 | `demo-dispatcher` | `dispatcher` | `dispatch/commands/*` | bez sterowania ćwiczeniem, zgłoszenia, losowania, decyzji o detekcjach, trybu prezentacji i postępu mieszkańca |
 | `demo-responder` | `responder` | `dispatch/commands/progress`, `management/commands/progress` | postęp zadania jednostki i mieszkańca, bez prośby, przydziału i przeliczenia |
-| `demo-resident` | `resident` | `routing/commands/draw`; odczyt tylko `situation` i `routing` | obraz sytuacji, trasy i losowanie w węźle. Nie widzi spraw innych mieszkańców ani zadań jednostek i nie potwierdza wyjścia, dopóki token nie zawiera `caseId` wiążącego użytkownika z jego sprawą |
+| `demo-resident` | `resident` | `routing/commands/draw`; jawna lista publicznych zapytań o obraz sytuacji i sieć/trasy | obraz sytuacji, trasy i losowanie w węźle. Nie widzi spraw innych mieszkańców ani zadań jednostek i nie potwierdza wyjścia, dopóki token nie zawiera `caseId` wiążącego użytkownika z jego sprawą |
 
 Symulator łącza i EWSS podlegają tym samym regułom: `link/commands/link-profile` i `management/commands/ewss-alert` może wysłać tylko koordynator, `link/queries/link-status` czytają role sztabowe (nie mieszkaniec). Komenda przekazana z terenu (`X-Cassini-Link: field`) ma zwykłą ścieżkę `/api/{usługa}/commands/{operacja}`, więc Gateway sprawdza ją według tej samej tabeli przed kolejką.
 
-Każda rola może czytać `GET /api/*/queries/*`. Bez tokenu Gateway zwraca 401, a bez uprawnienia 403. Użytkownik bez znanej roli dostaje widok tylko do odczytu. Ukrywanie przycisków w panelu ma charakter pomocniczy, bo uprawnienia egzekwuje Gateway. Gdy Keycloak jest niedostępny, panel pokazuje **Brak połączenia z usługą logowania** i nie wysyła komend. Powiązanie mieszkańca z jego sprawą wymaga atrybutu `caseId` w tokenie, którego realm jeszcze nie wydaje.
+Role sztabowe zachowują dotychczasowy odczyt. Mieszkaniec może czytać wyłącznie jawnie publiczne operacje Situation (`snapshot`, `closed-roads`) i Routing (`network`, `distribution`, `city-route`, `validate-route`, `draws/{id}`, `city-node/{id}`, `city-edge/{id}`). Nowe operacje nie stają się automatycznie publiczne. Bez tokenu Gateway zwraca 401, a bez uprawnienia lub znanej roli 403. Ukrywanie przycisków w panelu ma charakter pomocniczy, bo uprawnienia egzekwuje Gateway. Gdy Keycloak jest niedostępny, panel pokazuje **Brak połączenia z usługą logowania** i nie wysyła komend. Powiązanie mieszkańca z jego sprawą wymaga atrybutu `caseId` w tokenie, którego realm jeszcze nie wydaje. To nie zastępuje autoryzacji usług właścicielskich; profil demonstracyjny nie jest przeznaczony do publicznego wdrożenia.
 
 ### Profil `full`: Keycloak i Management na PostgreSQL z RabbitMQ
 
@@ -245,7 +268,7 @@ Gateway dodaje prefiks `/api/{management|situation|routing|dispatch}` oraz `/api
 | Management | `incident` (z licznikami `counters`), `cases/{caseId}`, `ewss-alerts`; z `Grouping__EvidenceFile`: `evacuation-groups/{id}`, `travel-party-proposals/{id}`, `approved-travel-plans/{id}` | `alert`, `progress`, `ewss-alert`; z grupowaniem: `register-evacuation-group`, `update-group-composition`, `record-care-handover`, `approve-travel-plan`, `flag-travel-plan-for-review` |
 | Situation | `snapshot`, `closed-roads`, `integration-copernicus`, `integration-flypix`, `city-data`, `city-map`; z `--sheltering`: `assembly-points` | `closure`, `import-copernicus`, `import-flypix`, `review-decision`; z `--sheltering`: `set-assembly-point` |
 | Routing | `network`, `city-route?from&to&mode`, `city-node/{id}`, `city-edge/{id}`, `validate-route?segments&at`, `distribution`, `draws/{commandId}`; tylko `sample`: `assistance-route?from&pickup`, `assistance-restrictions?since`, z `--sheltering`: `destinations`; tylko Walencja: `evacuation-plan` | `draw` (w Walencji model task 03: `node` = ID węzła OSM, `mode` = profil) |
-| Dispatch | `assignments`, `unit-candidates?requestId` | `request`, `assign`, `replan`, `progress` |
+| Dispatch | `assignments`, `unit-candidates?requestId`, `transport-window`, `transport-status` | `request`, `assign`, `replan`, `progress`, `confirm-transport` |
 | Sheltering (opcjonalnie) | `shelter-availability?at&eligibleOnly` | `configure-shelter` |
 
 Management i Dispatch nie rozróżniają scenariusza i zawsze mają dane ćwiczenia `sample`. W Walencji panel ich nie odczytuje. Gateway serwuje też `GET /auth-config.json` (konfiguracja logowania), `GET /health`, `GET /features` (`{sheltering}`) oraz lokalne pliki mapy `/maps/*` z katalogu miasta. Symulator łącza to `GET /api/link/queries/link-status` i `POST /api/link/commands/link-profile` w Gateway. Komenda z nagłówkiem `X-Cassini-Link: field` idzie przez symulowane łącze i kolejkę ([kontrakt](../contracts/gateway/README.md)), a bez nagłówka trafia bezpośrednio do właściciela.

@@ -42,7 +42,7 @@ can run either the offline exercise or the authenticated catalogs.
 
 | Environment variable | Purpose |
 | --- | --- |
-| `SiteCatalog__AccessMode` | `oidc` enforces authenticated catalog writes. Direct startup defaults to `readonly`. The offline launcher and demo Compose overlay select `demo` explicitly for the synthetic scenario. |
+| `SiteCatalog__AccessMode` | `oidc` enforces authenticated catalog writes. Direct startup defaults to `readonly`. The offline launcher and demo Compose overlay select `demo` explicitly for the synthetic scenario. Without `Sheltering__OperatorsFile`, Sheltering keeps allocation, reception and instructions open only in an explicit `demo` mode. |
 | `SiteCatalog__Authority` | Trusted HTTPS issuer, such as the organization's Keycloak realm URI. |
 | `SiteCatalog__Audience` | Catalog API audience in access tokens. Configure this separately from the browser's client ID. |
 | `Sheltering__IncidentId` | Incident ID for this shelter catalog. Required in OIDC mode. Use distinct state storage for distinct incident deployments. |

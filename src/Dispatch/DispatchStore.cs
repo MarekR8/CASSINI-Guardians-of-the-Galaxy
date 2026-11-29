@@ -16,10 +16,16 @@ internal sealed record DispatchDecision(string Kind, DateTimeOffset At, string C
 internal sealed record Assignment(
     string AssignmentId, string RequestId, string CaseId, string UnitId, string State, int Version,
     TransportRoute Route, string LastKnownNode, bool? RouteCurrent = null,
-    PositionEvidence? PositionEvidence = null, RouteStatus? RouteStatus = null, DispatchDecision[]? History = null)
+    PositionEvidence? PositionEvidence = null, RouteStatus? RouteStatus = null, DispatchDecision[]? History = null,
+    TransportConfirmation? Transport = null, string[]? PassengerRequestIds = null)
 {
     public bool Active => State is not ("Completed" or "Cancelled");
 }
+
+/// <summary>What the transport operator confirmed for the whole party of one assignment (INV-08).</summary>
+internal sealed record TransportConfirmation(
+    string IncidentId, string[] CaseIds, int Seats, bool StepFree, DateTimeOffset ObservedAt,
+    DateTimeOffset DepartsFrom, DateTimeOffset DepartsBefore, DateTimeOffset ArrivesBefore, string EvidenceRef);
 
 internal sealed record DispatchView(AssistanceRequest[] Requests, ResponseUnit[] Units, Assignment[] Assignments);
 internal sealed record Receipt(string Command, JsonElement Result);

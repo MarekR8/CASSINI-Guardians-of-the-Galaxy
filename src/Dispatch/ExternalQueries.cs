@@ -8,6 +8,8 @@ internal sealed record RouteLookup(TransportRoute? Route, bool ServiceAvailable,
 internal sealed record RoutingProblem(string? Code);
 internal sealed record CasePosition(string Node, string Progress);
 internal sealed record CaseLookup(CasePosition? Case, bool ServiceAvailable);
+internal sealed record IncidentCase(string CaseId, string Node, string Progress);
+internal sealed record IncidentCases(string IncidentId, IncidentCase[] Cases);
 internal sealed record SituationRevision(long Revision);
 internal sealed record RoadRestriction(string Id, bool Closed, long? Revision, RoadBounds? Bounds, DateTimeOffset? ClosedAt);
 internal sealed record RestrictionSnapshot(long Revision, bool HasHistory, RoadRestriction[] Roads);
@@ -15,6 +17,22 @@ internal sealed record RestrictionLookup(RestrictionSnapshot? Snapshot, string? 
 
 internal sealed class ManagementClient(HttpClient client)
 {
+    /// <summary>The current incident with its cases, or null when Management cannot confirm it.</summary>
+    public async Task<IncidentCases?> GetIncident(CancellationToken cancellation)
+    {
+        try
+        {
+            var incident = await client.GetFromJsonAsync<IncidentCases>("/queries/incident", cancellation);
+            return incident is { IncidentId.Length: > 0, Cases: not null } ? incident : null;
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException or JsonException ||
+            exception is OperationCanceledException && !cancellation.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
     public async Task<CaseLookup> GetPosition(string caseId, CancellationToken cancellation)
     {
         try

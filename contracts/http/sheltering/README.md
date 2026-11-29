@@ -60,20 +60,23 @@ A committed booking is not a route. The coordinator publishes it through Routing
 | --- | --- |
 | `GET /api/sheltering/queries/shelter-instruction?incidentId&caseId&legId` | Reads the assignment here and the [Routing instruction](../routing/README.md#shelter-instruction-publication-sh-t06) for the same leg. Returns `state`, `reason`, `assignment` and `instruction`. |
 | `POST /api/sheltering/commands/reconcile-shelter-instruction` | Takes `commandId`, `correlationId`, `incidentId`, `caseId`, `legId` and `expectedAssignmentVersion`. Reads both owners, then publishes the current hold, withdraws guidance the assignment no longer supports, or changes nothing. Returns the new state. |
-| `GET /api/sheltering/queries/shelter-instruction-board?incidentId` | Stage B only (`Integrations:Bus:Mode=live`). The event-driven board, with one row per leg and `counts` per state. |
+| `GET /api/sheltering/queries/shelter-instruction-board?incidentId` | Stage B only (`Integrations:Bus:Mode=live`). The event-driven board, with one row per leg and `counts` per state. The owners publish independently, so facts missing from one owner's events are read from that owner. A leg whose route facts cannot be read from Routing is left out of the rows and counted in `unverified`. |
 
 The `state` field takes these values:
 
 | State | Meaning |
 | --- | --- |
 | `PendingPublication` | The hold is reserved, but Routing has no instruction for exactly this reservation. This is the state after booking, after a failed publication and after a transfer until it is published. |
-| `Current` | Routing's current route was published for this reservation. |
+| `Current` | Routing's current route was published for this reservation. None of its segments is closed or has changed since publication, and its group plan and Dispatch transport, if it has them, still support it. A completed trip still counts as support. |
+| `ReviewRequired` | The route is still published for this reservation, but a segment was closed or changed or cannot be verified, its group plan was flagged, replaced or removed, or its Dispatch transport was lost or changed. `reason` is the plan check's code, for example `GroupPlanReviewRequired` or `GroupPlanChanged`, or the [`route-restrictions` or `route-transport`](../routing/README.md#shelter-instruction-publication-sh-t06) reason, for example `RouteSegmentClosed` or `TransportWindowRemoved`. A route published before segments were stored has the reason `RouteSegmentsUnknown`; withdraw it and publish it again. If transport was the only problem and the same window is confirmed again, the state returns to `Current`. A reopened road does not have this effect. Synthetic fixture windows are not tracked. Do not show it as current guidance. A plan that needs review only because a member's case changed (`CaseVersionChanged`, for example after a position report) does not cause this state, because people on a published route are expected to move. |
 | `WithdrawalPending` | Guidance is still current, but the assignment no longer holds that reservation, for example after a closure. |
 | `Withdrawn` | No guidance is current. The last withdrawal carries its reason. |
 | `NoInstruction` | Nothing was ever published, for example while the assignment is `Pending`. |
-| `PublicationUnknown` | Routing did not answer. This state is never shown as an issued route. |
+| `PublicationUnknown` | Routing did not answer, or the roads, plan or transport of a published route could not be checked. In the second case `instruction` still holds the published route, and `reason` is `GroupingUnavailable`, `RoutingUnavailable` (also when Routing cannot read Situation or Dispatch) or `RoutingAccessDenied`. If another check finds a loss, the state is `ReviewRequired`. This state is never shown as an issued route. |
 
 Before publishing, the reconcile command repeats the `destination-route` proposal with the hold's route inputs. The hold must still cover the expected arrival. Routing then rechecks the proposal's evidence ID before it commits.
+
+The query never withdraws a route. For `ReviewRequired`, the reconcile command withdraws it with the same reason and keeps the hold, so the state becomes `PendingPublication`. A new publication needs an approved plan and a confirmed window, if it uses them. A retry of that withdrawal returns the same state and does not publish. The event-driven board uses the same evaluation when it is read. A row that its events show as `Current` takes its `state` and `reason` from this evaluation, so `counts` never reports a route as `Current` when its roads, plan or transport no longer support it. Other rows keep the state from their facts. Versions and IDs in a row are the facts the board has processed, so they can be older than the assessed state. Each such row needs two reads from Routing (the instruction and its restrictions), plus one from Grouping if it has a group plan and one from Routing if it uses transport. Routing also reads Situation for the restrictions, and Dispatch for a stored Dispatch window. At most 8 rows are assessed at once for each request. These reads do not delay event processing or change the stored facts.
 
 The `commandId` is passed to Routing unchanged. A retry after an unknown outcome therefore finds the instruction already committed, or Routing's receipt, and never adds a route version. An old command cannot restore earlier guidance: it fails with `409 AssignmentVersionConflict` once the assignment has moved on.
 
@@ -116,13 +119,31 @@ These examples use the [hold fixture](../../../data/demo/sheltering/sample-holds
 
 ### Operator scope and transfers (SH-T05 Stage B)
 
-When `Sheltering:OperatorsFile` is set, the reception commands and queries require `Authorization: Bearer <token>`. The Gateway forwards the header. Each account in the file has `operatorId`, `role` (`shelter-operator` or `coordinator`), `incidentId`, `shelterIds` and `tokenSha256`. Only the hash is stored. `scripts/offline_demo.py` writes random exercise tokens into the temporary state directory.
+When `Sheltering:OperatorsFile` is set, the reception, allocation and instruction commands and queries require `Authorization: Bearer <token>`. The Gateway forwards the header. Each account in the file has `operatorId`, `role` (`shelter-operator`, `coordinator` or `assignment-reader`), `incidentId`, `shelterIds` and `tokenSha256`. Only the hash is stored. `scripts/offline_demo.py` writes random exercise tokens into the temporary state directory.
 
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `AuthenticationRequired` | 401 | No token, or a token that matches no account |
-| `RoleNotPermitted` | 403 | Only a shelter operator reports admissions and departures. A coordinator reads. |
+| `OperatorAccountsNotConfigured` | 403 | `Sheltering:OperatorsFile` is not set and `SiteCatalog:AccessMode` is not explicitly `demo`. The reception, allocation and instruction commands and queries are refused for every caller. |
+| `RoleNotPermitted` | 403 | Only a shelter operator reports admissions and departures. Only a coordinator opens, reserves, reassigns, invalidates and releases assignments and reconciles instructions. The role may also not be allowed to read this data (see below). |
 | `ShelterNotAssigned`, `IncidentNotAssigned` | 403 | Outside the account's shelters or incident |
+
+A coordinator command is refused when any incident it refers to, including each person in a batch and the `groupPlanRef`, is outside the account. The check runs before the receipt lookup, so a retry needs the same authority. `configure-shelter` uses `SiteCatalog:AccessMode` instead. The two kinds of token are separate: an OIDC token is not an operator account, and an account token cannot change the catalog. One request carries one token. Without the accounts file, only an explicit `demo` mode keeps the account operations open, so use it only for a local exercise. The `oidc` and `readonly` modes refuse them, and so does a missing setting, because `readonly` is the default. `shelter-availability` stays open, and each mode's catalog rules do not change.
+
+Reads need an explicit `incidentId` that matches the account, except `allocation-outbox`, which has no such parameter:
+
+| Query | Roles |
+| --- | --- |
+| `shelter-assignment` | Coordinator, `assignment-reader`, and a shelter operator when the person's reservation is at an assigned shelter |
+| `shelter-assignments`, `shelter-instruction` | Coordinator. A shelter operator gets only people whose reservation is at an assigned shelter (`403 ShelterNotAssigned` for another person's instruction). |
+| `shelter-candidates`, `allocation-evidence`, `shelter-instruction-board` | Coordinator |
+| `allocation-outbox` | Coordinator. Assignment events of other incidents are left out; availability events describe a site and stay. |
+
+`shelter-availability` contains no personal data and stays open. `assignment-reader` is Routing's service account and gives no access to reception. Set its token as `Sheltering__ReadToken` on Routing. Without a valid token, Routing cannot verify a hold: it publishes nothing and the booking stays `PendingPublication`.
+
+Before it publishes, `reconcile-shelter-instruction` checks an assignment's `groupPlanRef` again, with the same codes as a booking: `422 GroupPlanNotFound`, `409 GroupPlanChanged`, `422 GroupPlanReviewRequired`, `422 CaseNotInGroupPlan` or `503 GroupingUnavailable`. The hold stays and the booking remains `PendingPublication`. A withdrawal does not need the plan.
+
+The optional `compose.protected.yaml` sets the accounts, the publication credential and Routing's reader token together, and Compose refuses a missing value (see the [runbook](../../../docs/offline-demo.md#konta-i-tokeny-w-compose)). In other setups, set Routing's publication credential together with the accounts (see the [Routing contract](../routing/README.md#shelter-instruction-publication-sh-t06)). Without it, Routing refuses instructions unless `Routing__InstructionAccess=demo` is set explicitly. In that demo mode a direct call to Routing bypasses these command and read checks. If Routing refuses Sheltering's credential or has no publication access configured, `reconcile-shelter-instruction` returns `503 RoutingAccessDenied` and nothing is published or withdrawn. `shelter-instruction` then reports `PublicationUnknown` with that reason.
 
 Admissions and departures record the reporting `operatorId`.
 
