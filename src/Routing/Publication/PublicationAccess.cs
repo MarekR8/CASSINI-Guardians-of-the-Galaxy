@@ -43,9 +43,20 @@ internal sealed class PublicationAccess
             "Read, publish and withdraw shelter guidance through Sheltering.");
     }
 
-    internal bool Allows(HttpContext context) => expected is null ? demo :
-        (AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization.ToString(), out var header) &&
-         header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) &&
-         header.Parameter is { Length: > 0 } token &&
-         CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(token)), expected));
+    internal bool Allows(HttpContext context) => expected is null ? demo : IsService(context);
+
+    /// <summary>
+    /// The Grouping credential for this request: Routing's own one only for the verified service, never because of the
+    /// demo access. Anyone else reads a group with the token they sent, so Grouping decides.
+    /// </summary>
+    internal string? GroupingCredential(HttpContext context, string? ownCredential) =>
+        IsService(context) ? ownCredential : Bearer(context);
+
+    private bool IsService(HttpContext context) => expected is not null && Bearer(context) is { } token &&
+        CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(token)), expected);
+
+    private static string? Bearer(HttpContext context) =>
+        AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization.ToString(), out var header) &&
+        header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) &&
+        header.Parameter is { Length: > 0 } token ? token : null;
 }

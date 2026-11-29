@@ -166,7 +166,7 @@ internal sealed class RouteInstructionStore(CatalogStore<RouteInstruction> store
         Read().Journal.Outbox.Where(entry => entry.Sequence > after).ToArray();
 
     internal async Task<RouteInstruction> Publish(PublishRouteCommand command, DestinationRouteQueries routes,
-        DestinationQueries destinations, CancellationToken cancellation)
+        DestinationQueries destinations, string? groupingCredential, CancellationToken cancellation)
     {
         var subject = RequireCommand(command.CommandId, command.Subject, command.ExpectedVersion);
         var assignment = command.Assignment;
@@ -183,7 +183,8 @@ internal sealed class RouteInstructionStore(CatalogStore<RouteInstruction> store
         // Fails safely: an unavailable owner raises 503 and changed evidence leaves the route ineligible.
         var checkedRoute = await routes.GetRoute(new(assignment.IncidentId, assignment.LegId, query.Node, query.Mode,
                 query.StepFree, query.At, query.ClearBy, query.GroupId, query.GroupRevision, query.CaseIds),
-            "shelter", assignment.ShelterId, query.RecordedRouteId, evidenceId, query.TransportId, cancellation);
+            "shelter", assignment.ShelterId, query.RecordedRouteId, evidenceId, query.TransportId,
+            groupingCredential, cancellation);
         if (checkedRoute is not { Status: "Eligible", ArrivalWindow: { } arrival, Evidence: { } evidence })
             throw new RoutingException(422, "RouteIneligible",
                 $"The proposal is no longer eligible: {checkedRoute.Reason ?? "RouteIneligible"}.");
