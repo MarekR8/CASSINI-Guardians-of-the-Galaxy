@@ -350,6 +350,9 @@ The original working tree was clean; the guide remains on `feature/refactoring-g
 - Local, all passed: build with 0 warnings; Grouping, publication, `offline_demo.py --test`, `--sheltering --test`, browser, reservations, destination routing, Dispatch transport, the Routing, Management and Gateway tests, the base image build, and the image rehearsal with the protected overlay. RabbitMQ, PostgreSQL and `tests/e2e` were not rerun locally. CI for this checkpoint is recorded below once it finishes.
 - Still open: the gaps in the new plan, and the limits from checkpoints 10 and 13 to 23. Sheltering's candidates use Routing's group access. They are open without an account only in the explicit demo mode, so do not combine that mode with real group data.
 
+- CI on `a480083` (checkpoint 24): all 11 jobs passed in both the `push` and `pull_request` runs.
+- The description of PR #37 now covers checkpoints 1 to 24, the upgrade effects, the verification (including the two failed event test runs) and the main open issues. No code changed. The PR is open, has no conflicts with `develop` and needs a reviewer's approval. It was not merged.
+
 ## Next step
 
-The team needs to decide points 1 to 4 in `docs/personal-data-access-plan.md` before that work starts, because it changes both web pages and several contracts. Do not implement it before then. Meanwhile, complete the review of PR #37: update its description, which still lists only checkpoints 1 to 6, with the later checkpoints, every upgrade effect in this file, the main open problems and the latest CI result. Keep the description short enough to review, and link to this file for details. Do not merge the PR.
+Wait for two things from the team: a review of PR #37, and decisions 1 to 4 in `docs/personal-data-access-plan.md`. Address review comments on this branch first. After the decisions, start with step 1 of the plan, in a separate PR if the team agrees: reproduce the open personal data reads and commands with tests before changing them. If `develop` changes first, merge it into this branch, resolve any conflicts without losing other people's changes, and rerun the affected tests.
